@@ -640,7 +640,7 @@ func (app *App) ezRetextureCmd() *cobra.Command {
 			}
 			if modelURL != "" {
 				v := strings.TrimSpace(modelURL)
-				if !(strings.HasPrefix(v, "http") || strings.HasPrefix(v, "data:")) {
+				if !strings.HasPrefix(v, "http") && !strings.HasPrefix(v, "data:") {
 					data, err := os.ReadFile(v)
 					if err != nil {
 						return err

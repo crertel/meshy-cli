@@ -488,8 +488,7 @@ func TestEZProfilesAndHelp(t *testing.T) {
 func TestEZTextured3DWorkflow(t *testing.T) {
 	var previewGets, refineGets atomic.Int32
 	mux := http.NewServeMux()
-	var srv *httptest.Server
-	srv = httptest.NewServer(mux)
+	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
 	mux.HandleFunc("POST /openapi/v2/text-to-3d", func(w http.ResponseWriter, r *http.Request) {
