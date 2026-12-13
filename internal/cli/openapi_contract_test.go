@@ -59,6 +59,34 @@ func TestCreativeLabCreateFlagsStayOnTheirProducts(t *testing.T) {
 	if proto.Flags().Lookup("pixel-type") == nil || proto.Flags().Lookup("shape") != nil {
 		t.Fatalf("fidget-pixel prototype flags = %s", flagNames(proto.Flags()))
 	}
+	keychain := app.createPlainCmd(mustResource(t, "cl-keychain-build"))
+	for _, name := range []string{"badge-shape", "size-mm", "relief-height-mm", "output-format", "input-task-id"} {
+		if keychain.Flags().Lookup(name) == nil {
+			t.Errorf("keychain build missing --%s", name)
+		}
+	}
+	for _, absent := range []string{"name-text", "diameter-mm", "remove-background", "shape"} {
+		if keychain.Flags().Lookup(absent) != nil {
+			t.Errorf("keychain build advertises --%s", absent)
+		}
+	}
+	magnet := app.createPlainCmd(mustResource(t, "cl-fridge-magnet-build"))
+	if magnet.Flags().Lookup("badge-shape") == nil || magnet.Flags().Lookup("diameter-mm") != nil {
+		t.Fatalf("fridge-magnet build flags = %s", flagNames(magnet.Flags()))
+	}
+	lamp := app.createPlainCmd(mustResource(t, "cl-lamp-build"))
+	for _, name := range []string{"diameter-mm", "thickness-mm", "cut-amount-percent", "light-source-preset", "output-format"} {
+		if lamp.Flags().Lookup(name) == nil {
+			t.Errorf("lamp build missing --%s", name)
+		}
+	}
+	if lamp.Flags().Lookup("badge-shape") != nil || lamp.Flags().Lookup("name-text") != nil {
+		t.Fatalf("lamp build flags = %s", flagNames(lamp.Flags()))
+	}
+	keyProto := app.createPlainCmd(mustResource(t, "cl-keychain-prototype"))
+	if keyProto.Flags().Lookup("name-text") == nil || keyProto.Flags().Lookup("badge-shape") != nil {
+		t.Fatalf("keychain prototype flags = %s", flagNames(keyProto.Flags()))
+	}
 	image := app.createPlainCmd(mustResource(t, "image-to-3d"))
 	for _, absent := range []string{"prompt", "video-url", "carving-mode", "shape", "task-name"} {
 		if image.Flags().Lookup(absent) != nil {
@@ -129,8 +157,81 @@ func TestPinnedOpenAPIMatchesLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want != got {
-		t.Fatalf("pinned OpenAPI drifted from %s\nupdate internal/api/testdata/openapi-v2.json from that document and adjust request fields", openAPILiveURL)
+		drift, err := openAPIDrift(want, got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Fatalf("pinned OpenAPI drifted from %s\n%s\nupdate internal/api/testdata/openapi-v2.json from that document and adjust request fields", openAPILiveURL, drift)
 	}
+}
+
+func TestOpenAPIDriftNamesPathsAndFields(t *testing.T) {
+	pinned := map[string]any{
+		"paths": map[string]any{
+			"/v2/tasks":   openAPIPost("get", "post", "mode", "prompt"),
+			"/v2/retired": openAPIPost("post", "prompt"),
+		},
+	}
+	live := map[string]any{
+		"paths": map[string]any{
+			"/v2/tasks": openAPIPost("post", "prompt", "seed"),
+			"/v2/new":   openAPIPost("post", "image_url"),
+		},
+	}
+	want, err := openAPIDigest(pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := openAPIDigest(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drift, err := openAPIDrift(want, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"added paths:\n  /v2/new",
+		"removed paths:\n  /v2/retired",
+		"/v2/tasks:\n  added fields: seed\n  removed fields: mode\n  methods: get post -> post",
+	} {
+		if !strings.Contains(drift, line) {
+			t.Errorf("missing %q in\n%s", line, drift)
+		}
+	}
+	same, err := openAPIDrift(want, want)
+	if err != nil || same != "" {
+		t.Fatalf("same drift %q err=%v", same, err)
+	}
+}
+
+func openAPIPost(methodsAndFields ...string) map[string]any {
+	item := map[string]any{}
+	var fields []string
+	for _, part := range methodsAndFields {
+		switch part {
+		case "get", "post", "delete", "put", "patch":
+			item[part] = map[string]any{}
+		default:
+			fields = append(fields, part)
+		}
+	}
+	if _, ok := item["post"]; ok {
+		props := map[string]any{}
+		for _, field := range fields {
+			props[field] = map[string]any{}
+		}
+		item["post"] = map[string]any{
+			"requestBody": map[string]any{
+				"content": map[string]any{
+					"application/json": map[string]any{
+						"schema": map[string]any{"properties": props},
+					},
+				},
+			},
+		}
+	}
+	return item
 }
 
 func flagForField(field string) string {
@@ -243,14 +344,24 @@ func schemaProperties(spec map[string]any, post map[string]any) ([]string, error
 	return fields, nil
 }
 
+type openAPIEntry struct {
+	Path    string   `json:"path"`
+	Methods []string `json:"methods"`
+	Fields  []string `json:"fields,omitempty"`
+}
+
 func openAPIDigest(spec map[string]any) (string, error) {
-	paths, _ := spec["paths"].(map[string]any)
-	type entry struct {
-		Path    string   `json:"path"`
-		Methods []string `json:"methods"`
-		Fields  []string `json:"fields,omitempty"`
+	doc, err := openAPIDocument(spec)
+	if err != nil {
+		return "", err
 	}
-	doc := make([]entry, 0, len(paths))
+	encoded, err := json.Marshal(doc)
+	return string(encoded), err
+}
+
+func openAPIDocument(spec map[string]any) ([]openAPIEntry, error) {
+	paths, _ := spec["paths"].(map[string]any)
+	doc := make([]openAPIEntry, 0, len(paths))
 	for path, raw := range paths {
 		item, _ := raw.(map[string]any)
 		var methods []string
@@ -261,18 +372,116 @@ func openAPIDigest(spec map[string]any) (string, error) {
 			}
 		}
 		slices.Sort(methods)
-		record := entry{Path: path, Methods: methods}
+		record := openAPIEntry{Path: path, Methods: methods}
 		if post, ok := item["post"].(map[string]any); ok {
 			fields, err := schemaProperties(spec, post)
 			if err != nil {
-				return "", fmt.Errorf("%s: %w", path, err)
+				return nil, fmt.Errorf("%s: %w", path, err)
 			}
 			slices.Sort(fields)
 			record.Fields = fields
 		}
 		doc = append(doc, record)
 	}
-	slices.SortFunc(doc, func(a, b entry) int { return strings.Compare(a.Path, b.Path) })
-	encoded, err := json.Marshal(doc)
-	return string(encoded), err
+	slices.SortFunc(doc, func(a, b openAPIEntry) int { return strings.Compare(a.Path, b.Path) })
+	return doc, nil
+}
+
+func openAPIDrift(pinned, live string) (string, error) {
+	var want, got []openAPIEntry
+	if err := json.Unmarshal([]byte(pinned), &want); err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal([]byte(live), &got); err != nil {
+		return "", err
+	}
+	byPath := func(doc []openAPIEntry) map[string]openAPIEntry {
+		out := make(map[string]openAPIEntry, len(doc))
+		for _, entry := range doc {
+			out[entry.Path] = entry
+		}
+		return out
+	}
+	pinnedPaths, livePaths := byPath(want), byPath(got)
+	var addedPaths, removedPaths []string
+	for path := range livePaths {
+		if _, ok := pinnedPaths[path]; !ok {
+			addedPaths = append(addedPaths, path)
+		}
+	}
+	for path := range pinnedPaths {
+		if _, ok := livePaths[path]; !ok {
+			removedPaths = append(removedPaths, path)
+		}
+	}
+	slices.Sort(addedPaths)
+	slices.Sort(removedPaths)
+	var b strings.Builder
+	writeList := func(title string, items []string) {
+		if len(items) == 0 {
+			return
+		}
+		fmt.Fprintf(&b, "%s\n", title)
+		for _, item := range items {
+			fmt.Fprintf(&b, "  %s\n", item)
+		}
+	}
+	writeList("added paths:", addedPaths)
+	writeList("removed paths:", removedPaths)
+	var shared []string
+	for path := range pinnedPaths {
+		if _, ok := livePaths[path]; ok {
+			shared = append(shared, path)
+		}
+	}
+	slices.Sort(shared)
+	for _, path := range shared {
+		before, after := pinnedPaths[path], livePaths[path]
+		addedFields, removedFields := stringDiff(before.Fields, after.Fields)
+		methods := ""
+		if !slices.Equal(before.Methods, after.Methods) {
+			methods = strings.Join(before.Methods, " ") + " -> " + strings.Join(after.Methods, " ")
+		}
+		if len(addedFields) == 0 && len(removedFields) == 0 && methods == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "%s:\n", path)
+		if len(addedFields) > 0 {
+			fmt.Fprintf(&b, "  added fields: %s\n", strings.Join(addedFields, " "))
+		}
+		if len(removedFields) > 0 {
+			fmt.Fprintf(&b, "  removed fields: %s\n", strings.Join(removedFields, " "))
+		}
+		if methods != "" {
+			fmt.Fprintf(&b, "  methods: %s\n", methods)
+		}
+	}
+	if b.Len() == 0 && pinned != live {
+		return "digest changed", nil
+	}
+	return strings.TrimRight(b.String(), "\n"), nil
+}
+
+func stringDiff(before, after []string) (added, removed []string) {
+	old := map[string]bool{}
+	for _, item := range before {
+		old[item] = true
+	}
+	next := map[string]bool{}
+	for _, item := range after {
+		next[item] = true
+	}
+	for _, item := range after {
+		if !old[item] {
+			added = append(added, item)
+		}
+	}
+	for _, item := range before {
+		if !next[item] {
+			removed = append(removed, item)
+		}
+	}
+	slices.Sort(added)
+	slices.Sort(removed)
+	return added, removed
 }

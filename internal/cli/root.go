@@ -211,7 +211,7 @@ func (app *App) ctx() context.Context {
 }
 
 // Version is the meshy CLI release.
-const Version = "0.6.0"
+const Version = "0.7.0"
 
 func (app *App) versionCmd() *cobra.Command {
 	return &cobra.Command{

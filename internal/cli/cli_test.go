@@ -825,6 +825,93 @@ func TestUpdatedAPIFlags(t *testing.T) {
 	}
 }
 
+func TestCreativeLabReliefAndLampOptions(t *testing.T) {
+	var bodies []map[string]any
+	mux := http.NewServeMux()
+	capture := func(path string) {
+		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode: %v", err)
+			}
+			bodies = append(bodies, body)
+			_ = json.NewEncoder(w).Encode(map[string]string{"result": "task-x"})
+		})
+	}
+	capture("/openapi/creative-lab/keychain/v1/prototype")
+	capture("/openapi/creative-lab/keychain/v1/build")
+	capture("/openapi/creative-lab/fridge-magnet/v1/build")
+	capture("/openapi/creative-lab/lamp/v1/build")
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	dbPath := filepath.Join(t.TempDir(), "lab.db")
+	run := func(args ...string) {
+		t.Helper()
+		app := &cli.App{Print: &cli.Printer{JSON: true, Out: io.Discard, Err: io.Discard}}
+		full := append([]string{"--api-key", "k", "--base-url", srv.URL, "--db", dbPath, "--json"}, args...)
+		if err := cli.ExecuteWithApp(app, full); err != nil {
+			t.Fatalf("args %v: %v", args, err)
+		}
+	}
+	run("creative-lab", "keychain", "prototype", "create",
+		"--image-url", "https://example.com/pet.png",
+		"--name-text", "Luna",
+	)
+	run("creative-lab", "keychain", "build", "create",
+		"--input-task-id", "proto-1",
+		"--badge-shape", "star",
+		"--size-mm", "40",
+		"--relief-height-mm", "2.5",
+		"--output-format", "glb",
+	)
+	run("creative-lab", "fridge-magnet", "build", "create",
+		"--input-task-id", "proto-2",
+		"--badge-shape", "rounded-rect",
+		"--size-mm", "60",
+	)
+	run("creative-lab", "lamp", "build", "create",
+		"--input-task-id", "proto-3",
+		"--diameter-mm", "120",
+		"--thickness-mm", "2",
+		"--cut-amount-percent", "30",
+		"--light-source-preset", "bambu_mh001_60mm",
+		"--output-format", "stl",
+	)
+	if len(bodies) != 4 {
+		t.Fatalf("creates: %d", len(bodies))
+	}
+	proto := bodies[0]
+	if proto["name_text"] != "Luna" || proto["image_url"] != "https://example.com/pet.png" {
+		t.Fatalf("prototype: %#v", proto)
+	}
+	if _, ok := proto["options"]; ok {
+		t.Fatalf("prototype options: %#v", proto)
+	}
+	keychain := bodies[1]
+	opts, _ := keychain["options"].(map[string]any)
+	out, _ := keychain["output"].(map[string]any)
+	if opts["badge_shape"] != "star" || opts["size_mm"].(float64) != 40 || opts["relief_height_mm"].(float64) != 2.5 || out["format"] != "glb" {
+		t.Fatalf("keychain build: %#v", keychain)
+	}
+	if _, ok := keychain["badge_shape"]; ok || keychain["name_text"] != nil {
+		t.Fatalf("keychain build leaked fields: %#v", keychain)
+	}
+	magnet := bodies[2]
+	mopts, _ := magnet["options"].(map[string]any)
+	if mopts["badge_shape"] != "rounded-rect" || mopts["size_mm"].(float64) != 60 {
+		t.Fatalf("magnet: %#v", magnet)
+	}
+	if _, ok := mopts["relief_height_mm"]; ok {
+		t.Fatalf("unset relief height was sent: %#v", magnet)
+	}
+	lamp := bodies[3]
+	lopts, _ := lamp["options"].(map[string]any)
+	lout, _ := lamp["output"].(map[string]any)
+	if lopts["diameter_mm"].(float64) != 120 || lopts["thickness_mm"].(float64) != 2 || lopts["cut_amount_percent"].(float64) != 30 || lopts["light_source_preset"] != "bambu_mh001_60mm" || lout["format"] != "stl" {
+		t.Fatalf("lamp: %#v", lamp)
+	}
+}
+
 func TestAnimationLibraryAndUsageCLI(t *testing.T) {
 	var got []string
 	mux := http.NewServeMux()

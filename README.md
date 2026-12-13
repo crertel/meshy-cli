@@ -215,6 +215,9 @@ meshy image-to-3d create --image-file ./a.png --geometry-resolution 2k --ai-mode
 meshy image-to-3d create --image-file ./a.png --ai-model meshy-t2.5 --target-polycount 8000
 
 meshy creative-lab keycap build create --input-task-id <id> --candidate-id <candidate>
+meshy creative-lab keychain prototype create --image-file ./pet.png --name-text Luna
+meshy creative-lab keychain build create --input-task-id <id> --badge-shape circle --size-mm 40 --relief-height-mm 2.5 --output-format glb
+meshy creative-lab lamp build create --input-task-id <id> --diameter-mm 120 --thickness-mm 2 --cut-amount-percent 30 --light-source-preset bambu_mh001_60mm --output-format stl
 meshy creative-lab fidget-pixel build create --input-task-id <id> --shape hex --grid-size 16 --output-format 3mf
 meshy creative-lab fidget-collapsible create --image-file ./photo.png --sync --download
 

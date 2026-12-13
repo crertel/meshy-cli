@@ -269,8 +269,24 @@ func addCreativeCreateFlags(cmd *cobra.Command, res api.Resource) {
 		"cl-vinyl-figure-prototype", "cl-brick-figure-prototype", "cl-lamp-prototype", "cl-keycap-prototype":
 		cmd.Flags().Bool("remove-background", false, "Remove the background from the prototype image")
 	}
+	if res.Name == "cl-keychain-prototype" {
+		cmd.Flags().String("name-text", "", "Name printed on the keychain face, up to 10 characters")
+	}
 	if res.Name == "cl-fidget-pixel-prototype" {
 		cmd.Flags().String("pixel-type", "", "What the photo shows: person | other")
+	}
+	if res.Name == "cl-keychain-build" || res.Name == "cl-fridge-magnet-build" {
+		cmd.Flags().String("badge-shape", "", "Outline when the subject is not traced: circle | rounded-rect | hexagon | shield | star")
+		cmd.Flags().Float64("size-mm", 0, "Bounding square edge in millimeters")
+		cmd.Flags().Float64("relief-height-mm", 0, "Maximum relief height above the base, in millimeters")
+		cmd.Flags().String("output-format", "", "Result file: glb | obj | zip")
+	}
+	if res.Name == "cl-lamp-build" {
+		cmd.Flags().Float64("diameter-mm", 0, "Largest lampshade dimension in millimeters (50–400)")
+		cmd.Flags().Float64("thickness-mm", 0, "Lampshade wall thickness in millimeters")
+		cmd.Flags().Float64("cut-amount-percent", 0, "Percent of height to flatten at the bottom")
+		cmd.Flags().String("light-source-preset", "", "Light fixture preset, such as bambu_mh001_60mm")
+		cmd.Flags().String("output-format", "", "Result file: stl")
 	}
 	if res.Name == "cl-fidget-pixel-build" {
 		cmd.Flags().String("shape", "", "Fidget-pixel piece shape: square | hex")
@@ -315,6 +331,7 @@ func mergeCreateFlags(cmd *cobra.Command, body map[string]any) error {
 	setStr("prompt", "prompt")
 	setStr("negative-prompt", "negative_prompt")
 	setStr("task-name", "name")
+	setStr("name-text", "name_text")
 	setStr("candidate-id", "candidate_id")
 	setStr("input-task-id", "input_task_id")
 	setStr("preview-task-id", "preview_task_id")
@@ -380,10 +397,31 @@ func mergeCreateFlags(cmd *cobra.Command, body map[string]any) error {
 			nestField(body, "options", key, v)
 		}
 	}
+	setOptFloat := func(flag, key string) {
+		if cmd.Flags().Changed(flag) {
+			v, _ := cmd.Flags().GetFloat64(flag)
+			nestField(body, "options", key, v)
+		}
+	}
+	setOptStr := func(flag, key string) {
+		if cmd.Flags().Changed(flag) {
+			v, _ := cmd.Flags().GetString(flag)
+			if v != "" {
+				nestField(body, "options", key, v)
+			}
+		}
+	}
 	setOptInt("grid-size", "grid_size")
 	setOptInt("piece-size-mm", "piece_size_mm")
 	setOptInt("color-count", "color_count")
 	setOptInt("piece-height-mm", "piece_height_mm")
+	setOptFloat("size-mm", "size_mm")
+	setOptFloat("relief-height-mm", "relief_height_mm")
+	setOptFloat("diameter-mm", "diameter_mm")
+	setOptFloat("thickness-mm", "thickness_mm")
+	setOptFloat("cut-amount-percent", "cut_amount_percent")
+	setOptStr("badge-shape", "badge_shape")
+	setOptStr("light-source-preset", "light_source_preset")
 	if cmd.Flags().Changed("shape") {
 		if v, _ := cmd.Flags().GetString("shape"); v != "" {
 			nestField(body, "options", "shape", v)

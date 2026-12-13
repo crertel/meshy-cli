@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0 — 2026-12-13
+
+### Added
+
+- `--name-text` on the keychain prototype.
+- Keychain and fridge-magnet builds take `--badge-shape`, `--size-mm`, `--relief-height-mm`, and `--output-format`.
+- Lamp build takes `--diameter-mm`, `--thickness-mm`, `--cut-amount-percent`, `--light-source-preset`, and `--output-format`.
+
+### Changed
+
+- The OpenAPI drift check names added and removed paths, create fields, and methods.
+
 ## 0.6.0 — 2026-12-12
 
 ### Added
