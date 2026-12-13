@@ -17,7 +17,7 @@ import (
 func TestCreateGetListDelete(t *testing.T) {
 	var gets atomic.Int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /openapi/v2/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer test-key" {
 			t.Errorf("auth header = %q", got)
 		}
@@ -26,9 +26,9 @@ func TestCreateGetListDelete(t *testing.T) {
 		if body["image_url"] != "https://example.com/a.png" {
 			t.Errorf("body = %#v", body)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"result": "task-123"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "task-123", "status": "PENDING", "output": nil})
 	})
-	mux.HandleFunc("GET /openapi/v1/image-to-3d/task-123", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks/task-123", func(w http.ResponseWriter, r *http.Request) {
 		n := gets.Add(1)
 		status := "IN_PROGRESS"
 		progress := 50.0
@@ -42,16 +42,14 @@ func TestCreateGetListDelete(t *testing.T) {
 			"progress": progress,
 		}
 		if status == "SUCCEEDED" {
-			resp["model_urls"] = map[string]string{"glb": "https://cdn.example/m.glb"}
+			resp["output"] = map[string]any{"model_urls": map[string]string{"glb": "https://cdn.example/m.glb"}}
 		}
 		_ = json.NewEncoder(w).Encode(resp)
 	})
-	mux.HandleFunc("GET /openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode([]map[string]any{
-			{"id": "task-123", "status": "SUCCEEDED"},
-		})
+	mux.HandleFunc("GET /openapi/v2/tasks", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"id": "task-123", "status": "SUCCEEDED"}}, "has_more": false})
 	})
-	mux.HandleFunc("DELETE /openapi/v1/image-to-3d/task-123", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("DELETE /openapi/v2/tasks/task-123", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -61,7 +59,7 @@ func TestCreateGetListDelete(t *testing.T) {
 	c := api.NewClient(srv.URL, "test-key", srv.Client())
 	ctx := context.Background()
 
-	id, err := c.Create(ctx, "/openapi/v1/image-to-3d", map[string]any{
+	id, err := c.Create(ctx, "/openapi/v2/image-to-3d", map[string]any{
 		"image_url": "https://example.com/a.png",
 	})
 	if err != nil {
@@ -71,7 +69,7 @@ func TestCreateGetListDelete(t *testing.T) {
 		t.Fatalf("id = %q", id)
 	}
 
-	task, err := c.Wait(ctx, "/openapi/v1/image-to-3d/task-123", api.WaitOptions{
+	task, err := c.Wait(ctx, "/openapi/v2/tasks/task-123", api.WaitOptions{
 		Interval: 1 * time.Millisecond,
 		Timeout:  2 * time.Second,
 	})
@@ -88,7 +86,7 @@ func TestCreateGetListDelete(t *testing.T) {
 		t.Fatalf("expected multiple polls, got %d", gets.Load())
 	}
 
-	list, err := c.List(ctx, "/openapi/v1/image-to-3d", 1, 10)
+	list, err := c.List(ctx, "/openapi/v2/tasks", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,14 +94,14 @@ func TestCreateGetListDelete(t *testing.T) {
 		t.Fatalf("list = %#v", list)
 	}
 
-	if err := c.Delete(ctx, "/openapi/v1/image-to-3d/task-123"); err != nil {
+	if err := c.Delete(ctx, "/openapi/v2/tasks/task-123"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestWaitFailed(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /openapi/v2/text-to-3d/fail-1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks/fail-1", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id":     "fail-1",
 			"status": "FAILED",
@@ -116,7 +114,7 @@ func TestWaitFailed(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := api.NewClient(srv.URL, "k", srv.Client())
-	task, err := c.Wait(context.Background(), "/openapi/v2/text-to-3d/fail-1", api.WaitOptions{
+	task, err := c.Wait(context.Background(), "/openapi/v2/tasks/fail-1", api.WaitOptions{
 		Interval: time.Millisecond,
 	})
 	if err != nil {
@@ -132,7 +130,7 @@ func TestWaitFailed(t *testing.T) {
 
 func TestMissingAPIKey(t *testing.T) {
 	c := api.NewClient("http://example", "", nil)
-	_, err := c.Create(context.Background(), "/openapi/v1/image-to-3d", map[string]any{})
+	_, err := c.Create(context.Background(), "/openapi/v2/image-to-3d", map[string]any{})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -143,7 +141,7 @@ func TestMissingAPIKey(t *testing.T) {
 
 func TestGetBalance(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /openapi/v1/balance", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/balance", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"balance": 42})
 	})
 	srv := httptest.NewServer(mux)
@@ -161,7 +159,7 @@ func TestGetBalance(t *testing.T) {
 func TestWaitStream(t *testing.T) {
 	var n atomic.Int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /openapi/v1/image-to-3d/s1/stream", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks/s1/stream", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Accept") != "text/event-stream" {
 			t.Errorf("Accept = %q", r.Header.Get("Accept"))
 		}
@@ -180,7 +178,7 @@ func TestWaitStream(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	c := api.NewClient(srv.URL, "k", srv.Client())
-	task, err := c.WaitStream(context.Background(), "/openapi/v1/image-to-3d/s1/stream", api.WaitOptions{})
+	task, err := c.WaitStream(context.Background(), "/openapi/v2/tasks/s1/stream", api.WaitOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +241,7 @@ func TestResourceMapCoversFamilies(t *testing.T) {
 func TestCreateMetadataHeader(t *testing.T) {
 	var gotMeta []string
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /openapi/v2/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
 		gotMeta = append(gotMeta, r.Header.Get("X-Meshy-Metadata"))
 		_ = json.NewEncoder(w).Encode(map[string]string{"result": "t1"})
 	})
@@ -255,7 +253,7 @@ func TestCreateMetadataHeader(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c := api.NewClient(srv.URL, "k", srv.Client())
 	c.Metadata = "user=alex@example.com,team=fab"
-	if _, err := c.Create(context.Background(), "/openapi/v1/image-to-3d", map[string]any{"image_url": "https://x/a.png"}); err != nil {
+	if _, err := c.Create(context.Background(), "/openapi/v2/image-to-3d", map[string]any{"image_url": "https://x/a.png"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Create(context.Background(), "/openapi/creative-lab/keychain/v1/prototype", map[string]any{"image_url": "https://x/a.png"}); err != nil {
@@ -269,15 +267,15 @@ func TestCreateMetadataHeader(t *testing.T) {
 func TestListSortAndUsageQuery(t *testing.T) {
 	var got []string
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks", func(w http.ResponseWriter, r *http.Request) {
 		got = append(got, r.URL.RawQuery)
-		_ = json.NewEncoder(w).Encode([]map[string]any{})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "has_more": false})
 	})
-	mux.HandleFunc("GET /openapi/v1/usage/tasks", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/usage/tasks", func(w http.ResponseWriter, r *http.Request) {
 		got = append(got, r.URL.RawQuery)
-		_ = json.NewEncoder(w).Encode([]map[string]any{})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "has_more": false})
 	})
-	mux.HandleFunc("GET /openapi/v1/animations/library", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/animations/library", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "" {
 			t.Errorf("library missing auth")
 		}
@@ -287,7 +285,7 @@ func TestListSortAndUsageQuery(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	c := api.NewClient(srv.URL, "k", srv.Client())
-	if _, err := c.ListSorted(context.Background(), "/openapi/v1/image-to-3d", 2, 5, "-created_at"); err != nil {
+	if _, err := c.ListSorted(context.Background(), "/openapi/v2/tasks", 2, 5, "-created_at"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.ListUsage(context.Background(), api.UsageFilter{

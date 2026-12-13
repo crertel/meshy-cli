@@ -26,6 +26,11 @@ func (t Task) Assets() []Asset {
 	if t == nil {
 		return nil
 	}
+	// v2 moves downloadable results under output. Treat it like a legacy result
+	// so image/texture names and filename conventions stay stable.
+	if output, ok := t["output"].(map[string]any); ok {
+		return Task(output).Assets()
+	}
 	candidates := map[string][]string{}
 
 	add := func(name, raw string) {
@@ -102,8 +107,17 @@ func (t Task) Assets() []Asset {
 		}
 	}
 
+	// Additional low-poly geometry must not share names with the main model.
+	if low, ok := t["low_poly"].(map[string]any); ok {
+		if low["status"] != "FAILED" {
+			for _, asset := range Task(low).Assets() {
+				add("low_poly_"+strings.ReplaceAll(asset.Name, ".", "_"), asset.URL)
+			}
+		}
+	}
+
 	// Nested result / output
-	for _, nestKey := range []string{"result", "output"} {
+	for _, nestKey := range []string{"result", "output", "basic_animations"} {
 		if nested, ok := t[nestKey].(map[string]any); ok {
 			walkAssetMap(nested, nestKey, add)
 		}
@@ -122,6 +136,31 @@ func (t Task) Assets() []Asset {
 			Kind: kindFrom(best, ext),
 			Ext:  ext,
 		})
+	}
+	// Multiple materials or animation clips can have the same short name.
+	// Keep a unique qualified candidate before falling back to a numeric suffix.
+	counts := map[string]int{}
+	for _, asset := range out {
+		counts[asset.Name]++
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].URL < out[j].URL })
+	used := map[string]bool{}
+	for i := range out {
+		name := out[i].Name
+		if counts[name] > 1 {
+			for _, candidate := range candidates[out[i].URL] {
+				if candidate != name && !used[candidate] {
+					name = candidate
+					break
+				}
+			}
+		}
+		base := name
+		for suffix := 2; used[name]; suffix++ {
+			name = fmt.Sprintf("%s_%d", base, suffix)
+		}
+		out[i].Name = name
+		used[name] = true
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -471,6 +510,8 @@ var KnownImageModels = []struct {
 	{"gpt-image-2", "OpenAI GPT Image 2"},
 	{"gpt-image-2-5-flare", "OpenAI GPT Image 2.5 (Flare)"},
 	{"gpt-image-2-5-sunburst", "OpenAI GPT Image 2.5 (Sunburst)"},
+	{"gpt-image-2-6-flare", "OpenAI GPT Image 2.6 (Flare)"},
+	{"gpt-image-2-6-sunburst", "OpenAI GPT Image 2.6 (Sunburst)"},
 }
 
 // Slugify makes a filesystem-safe short name from a prompt or label.

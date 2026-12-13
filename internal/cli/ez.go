@@ -1,12 +1,10 @@
 package cli
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/crertel/meshy-cli/internal/api"
@@ -21,7 +19,7 @@ func (app *App) ezCmd() *cobra.Command {
 		Long: `ez runs known-good multi-step Meshy pipelines.
 
 Workflows:
-  textured-3d    text → preview → refine (texture) → download
+  textured-3d    text → textured mesh → download
   image-to-3d    image → textured mesh → download
   multi-image-to-3d  multi-view images → mesh → download
   image-to-image transform reference image → download
@@ -75,6 +73,7 @@ type ezCommon struct {
 	session       string
 	tags          []string
 	aiModel       string
+	textureModel  string
 	enablePBR     bool
 	enablePBRSet  bool
 	targetPoly    int
@@ -92,13 +91,12 @@ func (app *App) ezTextured3DCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "textured-3d",
-		Short: "Text → 3D preview → refine (texture) → download",
+		Short: "Text → textured 3D model → download",
 		Long: `One-shot textured mesh from a text prompt.
 
 Runs:
-  1. text-to-3d create-preview --sync
-  2. text-to-3d create-refine  --sync  (PBR + texture prompt)
-  3. download primary formats (profile / --format)
+  1. text-to-3d create --sync (geometry and texture in one task)
+  2. download primary formats (profile / --format)
 
 Writes a manifest.json next to outputs.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -111,7 +109,7 @@ Writes a manifest.json next to outputs.`,
 		},
 	}
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Geometry / subject prompt (required)")
-	cmd.Flags().StringVar(&c.texturePrompt, "texture-prompt", "", "Texture prompt (default: same as --prompt)")
+	cmd.Flags().StringVar(&c.texturePrompt, "texture-prompt", "", "Optional texture prompt")
 	addEZCommonFlags(cmd, &c)
 	return cmd
 }
@@ -166,8 +164,9 @@ func addEZCommonFlags(cmd *cobra.Command, c *ezCommon) {
 	cmd.Flags().BoolVar(&c.noDownload, "no-download", false, "Skip download after success")
 	cmd.Flags().StringVar(&c.session, "session", "", "Session id/name (default: ez-<name>)")
 	cmd.Flags().StringSliceVar(&c.tags, "tag", nil, "Extra tags")
+	cmd.Flags().StringVar(&c.textureModel, "texture-model", "", "Texture model override (default: profile or meshy-7)")
 	cmd.Flags().StringVar(&c.aiModel, "ai-model", "", "AI model override")
-	cmd.Flags().BoolVar(&c.enablePBR, "enable-pbr", true, "Enable PBR (refine / image-to-3d)")
+	cmd.Flags().BoolVar(&c.enablePBR, "enable-pbr", true, "Enable PBR textures")
 	cmd.Flags().IntVar(&c.targetPoly, "target-polycount", 0, "Target polycount")
 	cmd.Flags().BoolVar(&c.shouldRemesh, "should-remesh", true, "Enable remesh phase")
 	cmd.Flags().StringArrayVar(&c.pre, "pre", nil, "Shell command before the job (repeatable). See env/{{placeholders}}")
@@ -200,333 +199,16 @@ func (app *App) ezLog(c ezCommon, format string, args ...any) {
 }
 
 func (app *App) runEZTextured3D(prompt string, c ezCommon) error {
-	if err := RequireAPIKey(app.Client.APIKey); err != nil {
-		return err
+	body := map[string]any{"prompt": prompt, "should_texture": true}
+	if c.texturePrompt != "" {
+		body["texture_prompt"] = c.texturePrompt
 	}
-	prof, err := app.resolveEZProfile(c.profile)
-	if err != nil {
-		return err
-	}
-
-	name := c.name
-	if name == "" {
-		name = api.Slugify(prompt)
-	} else {
-		name = api.Slugify(name)
-	}
-	outDir, err := ResolveOutDir(c.outDir, name)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return err
-	}
-
-	// Session + tags
-	sess := c.session
-	if sess == "" {
-		if app.Session != "" {
-			sess = app.Session
-		} else {
-			sess = "ez-" + name
-		}
-	}
-	app.Session = sess
-	if _, err := app.ensureSession(sess, sess); err != nil {
-		return err
-	}
-	tags := append([]string{"ez", "textured-3d"}, c.tags...)
-	if prof != nil {
-		tags = append(tags, "profile:"+prof.Name)
-	}
-	app.Tags = append(app.Tags, tags...)
-
-	texPrompt := c.texturePrompt
-	if texPrompt == "" {
-		texPrompt = prompt
-	}
-
-	hook := HookContext{
-		Workflow: "textured-3d",
-		Name:     name,
-		OutDir:   outDir,
-		Profile:  profileName(prof),
-		Session:  sess,
-	}
-	logHook := func(format string, args ...any) {
-		if c.verbose || !c.quiet {
-			app.ezLog(c, format, args...)
-		}
-	}
-	if err := RunHooks(c.pre, hook, outDir, logHook); err != nil {
-		return fmt.Errorf("pre hook: %w", err)
-	}
-
-	// Preview body
-	previewBody := map[string]any{
-		"mode":   "preview",
-		"prompt": prompt,
-	}
-	if prof != nil {
-		ApplyProfileToBody(previewBody, *prof)
-	}
-	applyEZOverrides(previewBody, c)
-	// preview doesn't need texture flags
-	delete(previewBody, "enable_pbr")
-	delete(previewBody, "texture_prompt")
-	delete(previewBody, "should_texture")
-
-	resT23, _ := api.ResourceByName("text-to-3d")
-	app.ezLog(c, "ez textured-3d: preview…")
-	if c.verbose {
-		app.ezLog(c, "  POST %s %v", resT23.Path, previewBody)
-	}
-	previewID, err := app.Client.Create(app.ctx(), resT23.Path, previewBody)
-	if err != nil {
-		return fmt.Errorf("preview create: %w", err)
-	}
-	_ = app.trackTask("text-to-3d", previewID, resT23.TaskPath(previewID), "PENDING")
-	previewTask, err := app.waitForTask(resT23, previewID)
-	if err != nil {
-		return fmt.Errorf("preview wait: %w", err)
-	}
-	if previewTask.Status() != "SUCCEEDED" {
-		return fmt.Errorf("preview failed: status=%s err=%s", previewTask.Status(), previewTask.TaskErrorMessage())
-	}
-	app.ezLog(c, "ez textured-3d: preview ok (%s)", previewID)
-
-	// Refine
-	refineBody := map[string]any{
-		"mode":            "refine",
-		"preview_task_id": previewID,
-		"texture_prompt":  texPrompt,
-		"enable_pbr":      true,
-	}
-	if prof != nil {
-		ApplyProfileToBody(refineBody, *prof)
-	}
-	applyEZOverrides(refineBody, c)
-	// ensure pbr default true unless user set false
-	if c.enablePBRSet {
-		refineBody["enable_pbr"] = c.enablePBR
-	}
-
-	app.ezLog(c, "ez textured-3d: refine (texture)…")
-	if c.verbose {
-		app.ezLog(c, "  POST %s %v", resT23.Path, refineBody)
-	}
-	refineID, err := app.Client.Create(app.ctx(), resT23.Path, refineBody)
-	if err != nil {
-		return fmt.Errorf("refine create: %w", err)
-	}
-	_ = app.trackTask("text-to-3d", refineID, resT23.TaskPath(refineID), "PENDING")
-	refineTask, err := app.waitForTask(resT23, refineID)
-	if err != nil {
-		return fmt.Errorf("refine wait: %w", err)
-	}
-	if refineTask.Status() != "SUCCEEDED" {
-		return fmt.Errorf("refine failed: status=%s err=%s", refineTask.Status(), refineTask.TaskErrorMessage())
-	}
-	app.ezLog(c, "ez textured-3d: refine ok (%s)", refineID)
-
-	var files map[string]string
-	if !c.noDownload {
-		dopts := downloadOpts{
-			outDir:   outDir,
-			slug:     name,
-			formats:  c.formats,
-			textures: c.textures,
-		}
-		files, err = app.downloadTaskAssets(resT23, refineID, refineTask, dopts)
-		if err != nil {
-			return err
-		}
-		files = absFileMap(files)
-		for k, p := range files {
-			app.ezLog(c, "  saved %s → %s", k, p)
-		}
-	}
-
-	manPath := filepath.Join(outDir, "manifest.json")
-	manifest := map[string]any{
-		"workflow":       "textured-3d",
-		"name":           name,
-		"prompt":         prompt,
-		"texture_prompt": texPrompt,
-		"profile":        profileName(prof),
-		"preview_id":     previewID,
-		"refine_id":      refineID,
-		"session":        sess,
-		"tags":           app.Tags,
-		"out_dir":        outDir,
-		"files":          files,
-		"finished_at":    time.Now().UTC().Format(time.RFC3339),
-		"preview":        previewTask,
-		"refine":         refineTask,
-	}
-	mb, _ := json.MarshalIndent(manifest, "", "  ")
-	if err := os.WriteFile(manPath, mb, 0o644); err != nil {
-		return err
-	}
-
-	hook.PreviewID = previewID
-	hook.RefineID = refineID
-	hook.TaskID = refineID
-	hook.Manifest = manPath
-	hook.Status = refineTask.Status()
-	hook.Files = files
-	if err := RunHooks(c.post, hook, outDir, logHook); err != nil {
-		return fmt.Errorf("post hook: %w", err)
-	}
-
-	app.ezLog(c, "ez textured-3d: done → %s", outDir)
-
-	if app.JSON {
-		return app.Print.JSONValue(manifest)
-	}
-	fmt.Fprintf(app.Print.Out, "preview: %s\nrefine:  %s\nout:     %s\n", previewID, refineID, outDir)
-	for k, p := range files {
-		fmt.Fprintf(app.Print.Out, "  %s: %s\n", k, p)
-	}
-	fmt.Fprintf(app.Print.Out, "manifest: %s\n", manPath)
-	return nil
+	return app.runEZSimple("textured-3d", "text-to-3d", body, c, api.Slugify(prompt))
 }
 
 func (app *App) runEZImageTo3D(imageURL string, c ezCommon) error {
-	if err := RequireAPIKey(app.Client.APIKey); err != nil {
-		return err
-	}
-	prof, err := app.resolveEZProfile(c.profile)
-	if err != nil {
-		return err
-	}
-
-	name := c.name
-	if name == "" {
-		name = "image-to-3d"
-	}
-	name = api.Slugify(name)
-	outDir, err := ResolveOutDir(c.outDir, name)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return err
-	}
-
-	sess := c.session
-	if sess == "" {
-		if app.Session != "" {
-			sess = app.Session
-		} else {
-			sess = "ez-" + name
-		}
-	}
-	app.Session = sess
-	if _, err := app.ensureSession(sess, sess); err != nil {
-		return err
-	}
-	tags := append([]string{"ez", "image-to-3d"}, c.tags...)
-	if prof != nil {
-		tags = append(tags, "profile:"+prof.Name)
-	}
-	app.Tags = append(app.Tags, tags...)
-
-	hook := HookContext{
-		Workflow: "image-to-3d",
-		Name:     name,
-		OutDir:   outDir,
-		Profile:  profileName(prof),
-		Session:  sess,
-	}
-	logHook := func(format string, args ...any) {
-		if c.verbose || !c.quiet {
-			app.ezLog(c, format, args...)
-		}
-	}
-	if err := RunHooks(c.pre, hook, outDir, logHook); err != nil {
-		return fmt.Errorf("pre hook: %w", err)
-	}
-
-	body := map[string]any{
-		"image_url":      imageURL,
-		"should_texture": true,
-		"enable_pbr":     true,
-	}
-	if prof != nil {
-		ApplyProfileToBody(body, *prof)
-	}
-	applyEZOverrides(body, c)
-	if c.enablePBRSet {
-		body["enable_pbr"] = c.enablePBR
-	}
-
-	res, _ := api.ResourceByName("image-to-3d")
-	app.ezLog(c, "ez image-to-3d: create…")
-	if c.verbose {
-		app.ezLog(c, "  POST %s (image_url set)", res.Path)
-	}
-	id, err := app.Client.Create(app.ctx(), res.Path, body)
-	if err != nil {
-		return err
-	}
-	_ = app.trackTask("image-to-3d", id, res.TaskPath(id), "PENDING")
-	task, err := app.waitForTask(res, id)
-	if err != nil {
-		return err
-	}
-	if task.Status() != "SUCCEEDED" {
-		return fmt.Errorf("task failed: status=%s err=%s", task.Status(), task.TaskErrorMessage())
-	}
-
-	var files map[string]string
-	if !c.noDownload {
-		files, err = app.downloadTaskAssets(res, id, task, downloadOpts{
-			outDir:   outDir,
-			slug:     name,
-			formats:  c.formats,
-			textures: c.textures,
-		})
-		if err != nil {
-			return err
-		}
-		files = absFileMap(files)
-	}
-
-	manPath := filepath.Join(outDir, "manifest.json")
-	manifest := map[string]any{
-		"workflow":    "image-to-3d",
-		"name":        name,
-		"image_url":   imageURL,
-		"profile":     profileName(prof),
-		"task_id":     id,
-		"session":     sess,
-		"out_dir":     outDir,
-		"files":       files,
-		"finished_at": time.Now().UTC().Format(time.RFC3339),
-		"task":        task,
-	}
-	mb, _ := json.MarshalIndent(manifest, "", "  ")
-	_ = os.WriteFile(manPath, mb, 0o644)
-
-	hook.TaskID = id
-	hook.Manifest = manPath
-	hook.Status = task.Status()
-	hook.Files = files
-	if err := RunHooks(c.post, hook, outDir, logHook); err != nil {
-		return fmt.Errorf("post hook: %w", err)
-	}
-
-	app.ezLog(c, "ez image-to-3d: done → %s", outDir)
-
-	if app.JSON {
-		return app.Print.JSONValue(manifest)
-	}
-	fmt.Fprintf(app.Print.Out, "task: %s\nout:  %s\n", id, outDir)
-	for k, p := range files {
-		fmt.Fprintf(app.Print.Out, "  %s: %s\n", k, p)
-	}
-	return nil
+	return app.runEZSimple("image-to-3d", "image-to-3d",
+		map[string]any{"image_url": imageURL, "should_texture": true}, c, "image-to-3d")
 }
 
 // --- additional ez workflows ---
@@ -639,27 +321,18 @@ func (app *App) ezRetextureCmd() *cobra.Command {
 				body["input_task_id"] = inputTaskID
 			}
 			if modelURL != "" {
-				v := strings.TrimSpace(modelURL)
-				if !strings.HasPrefix(v, "http") && !strings.HasPrefix(v, "data:") {
-					data, err := os.ReadFile(v)
-					if err != nil {
-						return err
-					}
-					body["model_url"] = "data:model/gltf-binary;base64," + encodeStdB64(data)
-				} else {
-					body["model_url"] = v
-				}
+				body["model_url"] = modelURL
 			}
+
 			if texturePrompt != "" {
-				// Retexture API field is text_style_prompt (not texture_prompt).
-				body["text_style_prompt"] = texturePrompt
+				body["texture_prompt"] = texturePrompt
 			}
 			return app.runEZSimple("retexture", "retexture", body, c, "retexture")
 		},
 	}
 	cmd.Flags().StringVar(&inputTaskID, "input-task-id", "", "Succeeded Meshy task to retexture")
 	cmd.Flags().StringVar(&modelURL, "model-url", "", "Model URL or local .glb")
-	cmd.Flags().StringVar(&texturePrompt, "texture-prompt", "", "Retexture text style prompt (API: text_style_prompt)")
+	cmd.Flags().StringVar(&texturePrompt, "texture-prompt", "", "Retexture text prompt")
 	cmd.Flags().StringVar(&texturePrompt, "text-style-prompt", "", "Alias for --texture-prompt")
 	addEZCommonFlags(cmd, &c)
 	return cmd
@@ -795,12 +468,27 @@ func (app *App) runEZSimple(workflow, resourceName string, body map[string]any, 
 	}
 	app.Tags = append(app.Tags, tags...)
 
-	if prof != nil {
-		ApplyProfileToBody(body, *prof)
+	res, ok := api.ResourceByName(resourceName)
+	if !ok {
+		return fmt.Errorf("unknown resource %q", resourceName)
 	}
-	applyEZOverrides(body, c)
-	if c.enablePBRSet {
-		body["enable_pbr"] = c.enablePBR
+	if err := applyEZOverrides(body, c, res); err != nil {
+		return err
+	}
+	if value, ok := body["model_url"].(string); ok {
+		uri, err := ResolveModelInput(value)
+		if err != nil {
+			return err
+		}
+		body["model_url"] = uri
+	}
+	if err := prepareRequest(res, body, prof, c.formats); err != nil {
+		return err
+	}
+	if acceptsField(resourceName, "enable_pbr") {
+		if _, set := body["enable_pbr"]; !set {
+			body["enable_pbr"] = c.enablePBR
+		}
 	}
 
 	hook := HookContext{Workflow: workflow, Name: name, OutDir: outDir, Profile: profileName(prof), Session: sess}
@@ -813,10 +501,6 @@ func (app *App) runEZSimple(workflow, resourceName string, body map[string]any, 
 		return fmt.Errorf("pre hook: %w", err)
 	}
 
-	res, ok := api.ResourceByName(resourceName)
-	if !ok {
-		return fmt.Errorf("unknown resource %q", resourceName)
-	}
 	app.ezLog(c, "ez %s: create…", workflow)
 	id, err := app.Client.Create(app.ctx(), res.Path, body)
 	if err != nil {
@@ -837,11 +521,7 @@ func (app *App) runEZSimple(workflow, resourceName string, body map[string]any, 
 			outDir: outDir, slug: name, formats: c.formats, textures: c.textures,
 		})
 		if err != nil {
-			// analyze may have no model assets — soft-fail if no assets
-			if !strings.Contains(err.Error(), "no downloadable assets") {
-				return err
-			}
-			app.ezLog(c, "ez %s: no downloadable assets (ok for analyze)", workflow)
+			return err
 		} else {
 			files = absFileMap(files)
 		}
@@ -853,8 +533,13 @@ func (app *App) runEZSimple(workflow, resourceName string, body map[string]any, 
 		"task_id": id, "session": sess, "out_dir": outDir, "files": files,
 		"finished_at": time.Now().UTC().Format(time.RFC3339), "task": task, "body": body,
 	}
-	mb, _ := json.MarshalIndent(manifest, "", "  ")
-	_ = os.WriteFile(manPath, mb, 0o644)
+	mb, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(manPath, mb, 0o644); err != nil {
+		return err
+	}
 
 	hook.TaskID = id
 	hook.Manifest = manPath
@@ -874,10 +559,6 @@ func (app *App) runEZSimple(workflow, resourceName string, body map[string]any, 
 	return nil
 }
 
-func encodeStdB64(data []byte) string {
-	return base64.StdEncoding.EncodeToString(data)
-}
-
 func absFileMap(files map[string]string) map[string]string {
 	if files == nil {
 		return nil
@@ -893,16 +574,42 @@ func absFileMap(files map[string]string) map[string]string {
 	return out
 }
 
-func applyEZOverrides(body map[string]any, c ezCommon) {
+func applyEZOverrides(body map[string]any, c ezCommon, res api.Resource) error {
 	if c.aiModel != "" {
-		body["ai_model"] = c.aiModel
+		key := "ai_model"
+		if res.Name == "retexture" {
+			key = "texture_model"
+		}
+		if !acceptsField(res.Name, key) {
+			return fmt.Errorf("%s does not accept --ai-model", res.Name)
+		}
+		body[key] = c.aiModel
+	}
+	if c.textureModel != "" {
+		if !acceptsField(res.Name, "texture_model") {
+			return fmt.Errorf("%s does not accept --texture-model", res.Name)
+		}
+		body["texture_model"] = c.textureModel
+	}
+	if c.enablePBRSet {
+		if !acceptsField(res.Name, "enable_pbr") {
+			return fmt.Errorf("%s does not accept --enable-pbr", res.Name)
+		}
+		body["enable_pbr"] = c.enablePBR
 	}
 	if c.targetPoly != 0 {
+		if !acceptsField(res.Name, "target_polycount") {
+			return fmt.Errorf("%s does not accept --target-polycount", res.Name)
+		}
 		body["target_polycount"] = c.targetPoly
 	}
 	if c.remeshSet {
+		if !acceptsField(res.Name, "should_remesh") {
+			return fmt.Errorf("%s does not accept --should-remesh", res.Name)
+		}
 		body["should_remesh"] = c.shouldRemesh
 	}
+	return nil
 }
 
 func profileName(p *Profile) string {

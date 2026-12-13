@@ -22,10 +22,10 @@ import (
 func TestCLICreateWaitJSONAndTracking(t *testing.T) {
 	var gets atomic.Int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /openapi/v2/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"result": "cli-task-1"})
 	})
-	mux.HandleFunc("GET /openapi/v1/image-to-3d/cli-task-1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks/cli-task-1", func(w http.ResponseWriter, r *http.Request) {
 		n := gets.Add(1)
 		status := "IN_PROGRESS"
 		if n >= 2 {
@@ -323,7 +323,7 @@ func TestAssetsAndDownload(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	assetURL := srv.URL + "/files/image.png"
-	mux.HandleFunc("GET /openapi/v1/text-to-image/img-1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks/img-1", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id":         "img-1",
 			"status":     "SUCCEEDED",
@@ -390,10 +390,10 @@ func TestCreateSyncDownload(t *testing.T) {
 	t.Cleanup(srv.Close)
 	srvURL = srv.URL
 
-	mux.HandleFunc("POST /openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /openapi/v2/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"result": "sync-1"})
 	})
-	mux.HandleFunc("GET /openapi/v1/image-to-3d/sync-1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks/sync-1", func(w http.ResponseWriter, r *http.Request) {
 		n := gets.Add(1)
 		status := "IN_PROGRESS"
 		if n >= 2 {
@@ -486,54 +486,34 @@ func TestEZProfilesAndHelp(t *testing.T) {
 }
 
 func TestEZTextured3DWorkflow(t *testing.T) {
-	var previewGets, refineGets atomic.Int32
+	var creates, gets atomic.Int32
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-
 	mux.HandleFunc("POST /openapi/v2/text-to-3d", func(w http.ResponseWriter, r *http.Request) {
+		creates.Add(1)
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		mode, _ := body["mode"].(string)
-		if mode == "preview" {
-			_ = json.NewEncoder(w).Encode(map[string]string{"result": "prev-1"})
-			return
+		if _, exists := body["mode"]; exists {
+			t.Errorf("one-call request contains mode: %#v", body)
 		}
-		if mode == "refine" {
-			if body["preview_task_id"] != "prev-1" {
-				t.Errorf("preview_task_id = %v", body["preview_task_id"])
+		if body["texture_model"] != "meshy-7" || body["should_texture"] != true {
+			t.Errorf("texture settings: %#v", body)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "model-1", "status": "PENDING", "output": nil})
+	})
+	mux.HandleFunc("GET /openapi/v2/tasks/model-1", func(w http.ResponseWriter, r *http.Request) {
+		status := "IN_PROGRESS"
+		var output any
+		if gets.Add(1) >= 2 {
+			status = "SUCCEEDED"
+			output = map[string]any{
+				"model_urls":   map[string]any{"glb": srv.URL + "/m.glb", "fbx": srv.URL + "/m.fbx"},
+				"texture_urls": []any{map[string]any{"base_color": srv.URL + "/bc.png"}},
 			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"result": "ref-1"})
-			return
 		}
-		http.Error(w, "bad mode", 400)
-	})
-	mux.HandleFunc("GET /openapi/v2/text-to-3d/prev-1", func(w http.ResponseWriter, r *http.Request) {
-		n := previewGets.Add(1)
-		st := "IN_PROGRESS"
-		if n >= 2 {
-			st = "SUCCEEDED"
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": "prev-1", "status": st, "mode": "preview"})
-	})
-	mux.HandleFunc("GET /openapi/v2/text-to-3d/ref-1", func(w http.ResponseWriter, r *http.Request) {
-		n := refineGets.Add(1)
-		st := "IN_PROGRESS"
-		if n >= 2 {
-			st = "SUCCEEDED"
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id":     "ref-1",
-			"status": st,
-			"mode":   "refine",
-			"model_urls": map[string]any{
-				"glb": srv.URL + "/m.glb",
-				"fbx": srv.URL + "/m.fbx",
-			},
-			"texture_urls": []any{
-				map[string]any{"base_color": srv.URL + "/bc.png"},
-			},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "model-1", "status": status, "output": output})
 	})
 	mux.HandleFunc("GET /m.glb", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("GLB")) })
 	mux.HandleFunc("GET /m.fbx", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("FBX")) })
@@ -558,7 +538,7 @@ func TestEZTextured3DWorkflow(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &man); err != nil {
 		t.Fatalf("%v %s", err, out.String())
 	}
-	if man["preview_id"] != "prev-1" || man["refine_id"] != "ref-1" {
+	if man["task_id"] != "model-1" || creates.Load() != 1 {
 		t.Fatalf("ids: %s", out.String())
 	}
 	files, _ := man["files"].(map[string]any)
@@ -578,7 +558,7 @@ func TestDownloadMultiFormatAndTextures(t *testing.T) {
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	mux.HandleFunc("GET /openapi/v1/image-to-3d/t1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks/t1", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id":     "t1",
 			"status": "SUCCEEDED",
@@ -649,10 +629,10 @@ func TestCreateFlagsCoverage(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"result": "task-x"})
 		})
 	}
-	capture("/openapi/v1/retexture")
-	capture("/openapi/v1/animations")
-	capture("/openapi/v1/print/multi-color")
-	capture("/openapi/v1/image-to-3d")
+	capture("/openapi/v2/retexture")
+	capture("/openapi/v2/animations")
+	capture("/openapi/v2/print/multi-color")
+	capture("/openapi/v2/image-to-3d")
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -704,10 +684,10 @@ func TestCreateFlagsCoverage(t *testing.T) {
 
 	// retexture
 	r := gotBodies[0]
-	if r["text_style_prompt"] != "gold armor" {
+	if r["texture_prompt"] != "gold armor" {
 		t.Fatalf("retexture text_style_prompt: %#v", r)
 	}
-	if r["enable_original_uv"] != true {
+	if r["uv_mode"] != "preserve" {
 		t.Fatalf("enable_original_uv: %#v", r)
 	}
 	formats, _ := r["target_formats"].([]any)
@@ -736,7 +716,7 @@ func TestCreateFlagsCoverage(t *testing.T) {
 
 	// image-to-3d
 	i := gotBodies[3]
-	for _, key := range []string{"should_texture", "should_remesh", "enable_pbr", "alpha_thumbnail", "multi_view_thumbnails", "auto_size"} {
+	for _, key := range []string{"should_texture", "should_remesh", "enable_pbr", "multi_view_thumbnails", "auto_size"} {
 		if i[key] != true {
 			t.Fatalf("%s not true in %#v", key, i)
 		}
@@ -766,9 +746,9 @@ func TestUpdatedAPIFlags(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"result": "task-x"})
 		})
 	}
-	capture("/openapi/v1/print/split")
-	capture("/openapi/v1/text-to-motion")
-	capture("/openapi/v1/animations")
+	capture("/openapi/v2/print/split")
+	capture("/openapi/v2/text-to-motion")
+	capture("/openapi/v2/animations")
 	capture("/openapi/creative-lab/fidget-pixel/v1/build")
 	capture("/openapi/creative-lab/keychain/v1/prototype")
 	srv := httptest.NewServer(mux)
@@ -850,20 +830,20 @@ func TestUpdatedAPIFlags(t *testing.T) {
 func TestAnimationLibraryAndUsageCLI(t *testing.T) {
 	var got []string
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /openapi/v1/animations/library", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/animations/library", func(w http.ResponseWriter, r *http.Request) {
 		got = append(got, r.URL.RequestURI())
 		if r.Header.Get("Authorization") != "Bearer k" {
 			t.Errorf("auth %q", r.Header.Get("Authorization"))
 		}
 		_, _ = w.Write([]byte(`[{"action_id":92,"name":"Double Combo Attack"}]`))
 	})
-	mux.HandleFunc("GET /openapi/v1/usage/tasks", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/usage/tasks", func(w http.ResponseWriter, r *http.Request) {
 		got = append(got, r.URL.RequestURI())
-		_ = json.NewEncoder(w).Encode([]any{})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "has_more": false})
 	})
-	mux.HandleFunc("GET /openapi/v1/rigging", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /openapi/v2/tasks", func(w http.ResponseWriter, r *http.Request) {
 		got = append(got, r.URL.RequestURI())
-		_ = json.NewEncoder(w).Encode([]any{})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "has_more": false})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -880,7 +860,7 @@ func TestAnimationLibraryAndUsageCLI(t *testing.T) {
 	run("usage", "list", "--start", "2026-08-01T00:00:00Z", "--endpoint", "image-to-3d", "--status", "SUCCEEDED")
 	run("rigging", "list", "--sort", "-created_at", "--page", "2")
 	joined := strings.Join(got, " ")
-	for _, want := range []string{"/openapi/v1/animations/library", "category=Fighting", "search=combo", "/openapi/v1/usage/tasks", "endpoints=image-to-3d", "/openapi/v1/rigging", "sort_by=-created_at"} {
+	for _, want := range []string{"/openapi/v2/animations/library", "category=Fighting", "search=combo", "/openapi/v2/usage/tasks", "endpoints=image-to-3d", "/openapi/v2/tasks", "type=rig", "sort_by=-created_at"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %s", want, joined)
 		}

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,12 +25,11 @@ Use --sync (or --wait) on create to block until the job finishes.
 Use assets to list downloadable URLs; download to save them locally.`, res.Description, res.Path),
 	}
 
+	cmd.AddCommand(app.createPlainCmd(res))
 	if len(res.CreateModes) > 0 {
 		for _, mode := range res.CreateModes {
 			cmd.AddCommand(app.createModeCmd(res, mode))
 		}
-	} else {
-		cmd.AddCommand(app.createPlainCmd(res))
 	}
 	cmd.AddCommand(app.getCmd(res))
 	if res.HasList {
@@ -87,9 +85,6 @@ func (app *App) createPlainCmd(res api.Resource) *cobra.Command {
 			if err := mergeCreateFlags(cmd, body); err != nil {
 				return err
 			}
-			if app.Profile != nil {
-				ApplyProfileToBody(body, *app.Profile)
-			}
 			return app.runCreate(res, body, opts)
 		},
 	}
@@ -103,8 +98,9 @@ func (app *App) createPlainCmd(res api.Resource) *cobra.Command {
 func (app *App) createModeCmd(res api.Resource, mode string) *cobra.Command {
 	var opts createOpts
 	cmd := &cobra.Command{
-		Use:   "create-" + mode,
-		Short: "Create a " + res.Name + " " + mode + " task",
+		Use:        "create-" + mode,
+		Deprecated: "use text-to-3d create; preview/refine retire March 15, 2027",
+		Short:      "Create a " + res.Name + " " + mode + " task",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body, err := parseBody(opts.bodyFile, opts.bodyJSON)
 			if err != nil {
@@ -116,9 +112,6 @@ func (app *App) createModeCmd(res api.Resource, mode string) *cobra.Command {
 			body["mode"] = mode
 			if err := mergeCreateFlags(cmd, body); err != nil {
 				return err
-			}
-			if app.Profile != nil {
-				ApplyProfileToBody(body, *app.Profile)
 			}
 			return app.runCreate(res, body, opts)
 		},
@@ -143,6 +136,7 @@ func addSyncDownloadFlags(cmd *cobra.Command, opts *createOpts) {
 }
 
 func addCommonCreateFlags(cmd *cobra.Command) {
+	addV2CreateFlags(cmd)
 	// Inputs / prompts
 	cmd.Flags().String("prompt", "", "Text prompt")
 	cmd.Flags().String("image-url", "", "Image URL, data URI, or local file path")
@@ -158,16 +152,16 @@ func addCommonCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().String("candidate-id", "", "Creative Lab build: candidate id from the prototype task")
 
 	// Model / mesh
-	cmd.Flags().String("ai-model", "", "AI model (latest, meshy-7.1, meshy-6, meshy-6-lite, meshy-t2.5, nano-banana, …). meshy-5 is retired")
-	cmd.Flags().String("model-type", "", "Pipeline: standard | smart-topology (with meshy-t2 or meshy-t2.5). lowpoly retires 2026-10-30")
+	cmd.Flags().String("ai-model", "", "AI model (latest, meshy-7.5, meshy-t3-preview, meshy-6-lite, meshy-t2.5, nano-banana, …). meshy-5 is retired")
+	cmd.Flags().String("model-type", "", "Legacy pipeline alias: standard | smart-topology (prefer --ai-model)")
 	cmd.Flags().String("topology", "", "triangle | quad")
 	cmd.Flags().Int("target-polycount", 0, "Target polycount")
 	cmd.Flags().Int("decimation-mode", 0, "Adaptive decimation 1–4 (ultra…low)")
 	cmd.Flags().Bool("should-remesh", false, "Enable remesh phase")
 	cmd.Flags().Bool("save-pre-remeshed-model", false, "Also store pre-remesh GLB")
-	cmd.Flags().Bool("convert-format-only", false, "Remesh: re-export formats without remeshing")
+	cmd.Flags().Bool("convert-format-only", false, "Removed in v2; use convert create")
 	cmd.Flags().String("pose-mode", "", "a-pose | t-pose")
-	cmd.Flags().String("geometry-resolution", "", "Geometry detail: standard | 2k | 4k (meshy-7.1 or latest; replaces ultra_mode)")
+	cmd.Flags().String("geometry-resolution", "", "Geometry detail: standard | 2k | 4k (meshy-7.5 or meshy-7.1; endpoint/model limits apply)")
 	cmd.Flags().Int("seed", 0, "RNG seed (0 randomizes)")
 	cmd.Flags().Int("count", 0, "Number of text-to-3d candidates")
 	cmd.Flags().String("mode", "", "Request mode (text-to-motion prime|swift; print split auto|by_parts|by_color)")
@@ -187,23 +181,23 @@ func addCommonCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("remove-lighting", false, "Remove baked lighting from textures")
 
 	// Retexture-specific
-	cmd.Flags().String("text-style-prompt", "", "Retexture: text style prompt")
+	cmd.Flags().String("text-style-prompt", "", "Legacy alias for Retexture --texture-prompt")
 	cmd.Flags().String("image-style-url", "", "Retexture: style image URL, data URI, or local path")
 	cmd.Flags().String("image-style-file", "", "Retexture: local style image file")
 	cmd.Flags().StringSlice("multiview-image-urls", nil, "Retexture: 1–4 views of one object (requires ai_model meshy-7)")
 	cmd.Flags().StringSlice("multiview-image-files", nil, "Local files for --multiview-image-urls")
-	cmd.Flags().Bool("enable-original-uv", false, "Retexture: keep existing UV layout")
+	cmd.Flags().Bool("enable-original-uv", false, "Legacy alias for --uv-mode preserve (false selects regenerate)")
 
 	// 2D image APIs
 	cmd.Flags().String("aspect-ratio", "", "Image aspect ratio (1:1, 16:9, …)")
 	cmd.Flags().Bool("generate-multi-view", false, "Generate multi-view images (2D APIs)")
-	cmd.Flags().Bool("remove-background", false, "Text/image-to-image: return a transparent RGBA cutout")
+	cmd.Flags().Bool("remove-background", false, "Legacy alias for image --background transparent/opaque")
 
 	// Sizing / previews
 	cmd.Flags().Bool("moderation", false, "Content moderation on inputs")
 	cmd.Flags().Bool("auto-size", false, "AI real-world size estimation")
 	cmd.Flags().String("origin-at", "", "bottom | center (with auto-size / resize)")
-	cmd.Flags().Bool("alpha-thumbnail", false, "Also render RGBA thumbnail")
+	cmd.Flags().Bool("alpha-thumbnail", false, "Text-to-3D: render RGBA thumbnail (other v2 previews are already transparent)")
 	cmd.Flags().Bool("multi-view-thumbnails", false, "Also render 4-view thumbnails")
 	cmd.Flags().Float64("resize-height", 0, "Resize height in meters")
 	cmd.Flags().Float64("resize-longest-side", 0, "Resize longest side in meters")
@@ -213,7 +207,7 @@ func addCommonCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().String("animation-type", "", "Rigging skeleton: biped | quadruped")
 	cmd.Flags().Int("action-id", 0, "Animation action_id (see animation library)")
 	cmd.Flags().IntSlice("action-ids", nil, "Apply several library actions as clips in one file (max 10)")
-	cmd.Flags().String("motion-task-id", "", "Text-to-motion task to retarget (biped rigs only)")
+	cmd.Flags().String("motion-task-id", "", "Text-to-motion or video-to-motion task to retarget (biped rigs only)")
 	cmd.Flags().String("rig-task-id", "", "Rigging task id (animation)")
 	cmd.Flags().String("post-process-operation", "", "Animation post_process.operation_type: change_fps|fbx2usdz|extract_armature")
 	cmd.Flags().Int("post-process-fps", 0, "Animation post_process.fps (24|25|30|60)")
@@ -242,6 +236,9 @@ func addCommonCreateFlags(cmd *cobra.Command) {
 }
 
 func mergeCreateFlags(cmd *cobra.Command, body map[string]any) error {
+	if err := mergeV2CreateFlags(cmd, body); err != nil {
+		return err
+	}
 	setStr := func(flag, key string) {
 		if cmd.Flags().Changed(flag) {
 			v, _ := cmd.Flags().GetString(flag)
@@ -265,9 +262,7 @@ func mergeCreateFlags(cmd *cobra.Command, body map[string]any) error {
 	setFloat := func(flag, key string) {
 		if cmd.Flags().Changed(flag) {
 			v, _ := cmd.Flags().GetFloat64(flag)
-			if v != 0 {
-				body[key] = v
-			}
+			body[key] = v
 		}
 	}
 	setStr("prompt", "prompt")
@@ -431,19 +426,12 @@ func mergeCreateFlags(cmd *cobra.Command, body map[string]any) error {
 		body["image_style_url"] = uri
 	}
 	if cmd.Flags().Changed("model-url") {
-		v, _ := cmd.Flags().GetString("model-url")
-		v = strings.TrimSpace(v)
-		if strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "data:") {
-			body["model_url"] = v
-		} else if data, err := os.ReadFile(v); err == nil {
-			mime := "application/octet-stream"
-			if strings.HasSuffix(strings.ToLower(v), ".glb") {
-				mime = "model/gltf-binary"
-			}
-			body["model_url"] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
-		} else {
-			return fmt.Errorf("model-url: %w", err)
+		value, _ := cmd.Flags().GetString("model-url")
+		uri, err := ResolveModelInput(value)
+		if err != nil {
+			return err
 		}
+		body["model_url"] = uri
 	}
 
 	imageList, err := changedImageSlice(cmd, "image-urls", "image-files")
@@ -475,14 +463,6 @@ func mergeCreateFlags(cmd *cobra.Command, body map[string]any) error {
 			return err
 		}
 		body["reference_image_urls"] = resolved
-	} else if img, ok := body["image_url"].(string); ok && img != "" {
-		// Single image-file/url also seeds reference_image_urls for image-to-image convenience
-		// only when not already set and not doing multi-image (no image_urls)
-		if _, has := body["reference_image_urls"]; !has {
-			if _, multi := body["image_urls"]; !multi {
-				body["reference_image_urls"] = []string{img}
-			}
-		}
 	}
 
 	return nil
@@ -547,6 +527,9 @@ func parseBody(file, raw string) (map[string]any, error) {
 }
 
 func (app *App) runCreate(res api.Resource, body map[string]any, opts createOpts) error {
+	if err := prepareRequest(res, body, app.Profile, opts.formats); err != nil {
+		return err
+	}
 	if err := RequireAPIKey(app.Client.APIKey); err != nil {
 		return err
 	}
@@ -728,9 +711,12 @@ func (app *App) listCmd(res api.Resource) *cobra.Command {
 			if err := RequireAPIKey(app.Client.APIKey); err != nil {
 				return err
 			}
-			tasks, err := app.Client.ListSorted(app.ctx(), res.Path, pageNum, pageSize, sortBy)
+			tasks, err := app.Client.ListResource(app.ctx(), res, pageNum, pageSize, sortBy)
 			if err != nil {
 				return err
+			}
+			if res.Legacy() {
+				return app.Print.PrintAny(tasks.Data)
 			}
 			return app.Print.PrintAny(tasks)
 		},
@@ -951,7 +937,7 @@ func (app *App) animationLibraryCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "library",
 		Short: "List preset animations (action_id catalog)",
-		Long:  `GET /openapi/v1/animations/library. Use action_id values with animation create --action-id or --action-ids.`,
+		Long:  `GET /openapi/v2/animations/library. Use action_id values with animation create --action-id or --action-ids.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := RequireAPIKey(app.Client.APIKey); err != nil {
 				return err

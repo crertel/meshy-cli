@@ -37,6 +37,7 @@ func TestProfileCRUD(t *testing.T) {
 		"profile", "create", "my-game",
 		"--from", "game-lowpoly",
 		"--target-polycount", "15000",
+		"--texture-model", "meshy-n1",
 		"--description", "my custom lowpoly",
 	}); err != nil {
 		t.Fatal(err)
@@ -46,7 +47,7 @@ func TestProfileCRUD(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("resolve: %v ok=%v", err, ok)
 	}
-	if p.TargetPolycount != 15000 || p.Source != "user" {
+	if p.TargetPolycount != 15000 || p.Source != "user" || p.TextureModel != "meshy-n1" {
 		t.Fatalf("%+v", p)
 	}
 

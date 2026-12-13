@@ -45,6 +45,7 @@ func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 
 // CreateResult is the POST create response body.
 type CreateResult struct {
+	ID     string `json:"id"`
 	Result string `json:"result"`
 }
 
@@ -104,7 +105,11 @@ func (t Task) Terminal() bool {
 // ModelURLs extracts model_urls if present.
 func (t Task) ModelURLs() map[string]string {
 	out := map[string]string{}
-	mu, ok := t["model_urls"].(map[string]any)
+	source := t
+	if output, ok := t["output"].(map[string]any); ok {
+		source = Task(output)
+	}
+	mu, ok := source["model_urls"].(map[string]any)
 	if !ok {
 		return out
 	}
@@ -121,6 +126,10 @@ type APIError struct {
 	StatusCode int
 	Body       string
 	Message    string
+	Type       string
+	Code       string
+	DocURL     string
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -133,6 +142,14 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("meshy api error %d", e.StatusCode)
 }
 
+func decodeAPIError(status int, data []byte, headers http.Header) *APIError {
+	var fields map[string]any
+	_ = json.Unmarshal(data, &fields)
+	get := func(key string) string { value, _ := fields[key].(string); return value }
+	return &APIError{StatusCode: status, Body: string(data), Message: get("message"),
+		Type: get("type"), Code: get("code"), DocURL: get("doc_url"), RetryAfter: retryAfter(headers)}
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -142,6 +159,10 @@ func truncate(s string, n int) string {
 
 // doJSON performs an authenticated JSON request.
 func (c *Client) doJSON(ctx context.Context, method, path string, query url.Values, body any, out any, headers map[string]string) error {
+	return c.doJSONHeaders(ctx, method, path, query, body, out, headers, nil)
+}
+
+func (c *Client) doJSONHeaders(ctx context.Context, method, path string, query url.Values, body any, out any, headers map[string]string, responseHeaders *http.Header) error {
 	if c.APIKey == "" {
 		return fmt.Errorf("missing API key: set --api-key, MESHY_API_KEY, or `meshy config set api_key <key>`")
 	}
@@ -176,19 +197,15 @@ func (c *Client) doJSON(ctx context.Context, method, path string, query url.Valu
 		return err
 	}
 	defer resp.Body.Close()
+	if responseHeaders != nil {
+		*responseHeaders = resp.Header.Clone()
+	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := ""
-		var errBody map[string]any
-		if json.Unmarshal(data, &errBody) == nil {
-			if m, ok := errBody["message"].(string); ok {
-				msg = m
-			}
-		}
-		return &APIError{StatusCode: resp.StatusCode, Body: string(data), Message: msg}
+		return decodeAPIError(resp.StatusCode, data, resp.Header)
 	}
 	if out == nil || len(data) == 0 || string(data) == "null" {
 		return nil
@@ -213,19 +230,68 @@ func (c *Client) Create(ctx context.Context, path string, body any) (string, err
 	if err := c.doJSON(ctx, http.MethodPost, path, nil, body, &res, headers); err != nil {
 		return "", err
 	}
+	if res.ID != "" {
+		return res.ID, nil
+	}
 	if res.Result == "" {
-		return "", fmt.Errorf("create response missing result id")
+		return "", fmt.Errorf("create response missing task id")
 	}
 	return res.Result, nil
 }
 
 // Get retrieves a task by path (including id).
 func (c *Client) Get(ctx context.Context, path string) (Task, error) {
+	t, _, err := c.getTask(ctx, path)
+	return t, err
+}
+
+func (c *Client) getTask(ctx context.Context, path string) (Task, time.Duration, error) {
 	var t Task
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &t, nil); err != nil {
-		return nil, err
+	var headers http.Header
+	err := c.doJSONHeaders(ctx, http.MethodGet, path, nil, nil, &t, nil, &headers)
+	return t, retryAfter(headers), err
+}
+
+func retryAfter(headers http.Header) time.Duration {
+	value := headers.Get("Retry-After")
+	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
 	}
-	return t, nil
+	if until, err := http.ParseTime(value); err == nil {
+		if delay := time.Until(until); delay > 0 {
+			return delay
+		}
+	}
+	return 0
+}
+
+// TaskPage preserves the v2 pagination indicator.
+type TaskPage struct {
+	Data    []Task `json:"data"`
+	HasMore bool   `json:"has_more"`
+}
+
+// ListResource reads core task types through the shared v2 collection.
+// Creative Lab keeps its original collection route and array response.
+func (c *Client) ListResource(ctx context.Context, res Resource, pageNum, pageSize int, sortBy string) (TaskPage, error) {
+	q := pageQuery(pageNum, pageSize, sortBy)
+	path := res.Path
+	if !res.Legacy() {
+		path = "/openapi/v2/tasks"
+		q.Set("type", res.TaskType())
+	}
+	return c.listPage(ctx, path, q)
+}
+
+func (c *Client) listPage(ctx context.Context, path string, q url.Values) (TaskPage, error) {
+	if strings.Contains(path, "/creative-lab/") {
+		var tasks []Task
+		err := c.doJSON(ctx, http.MethodGet, path, q, nil, &tasks, nil)
+		return TaskPage{Data: tasks}, err
+	}
+	var page TaskPage
+	err := c.doJSON(ctx, http.MethodGet, path, q, nil, &page, nil)
+	return page, err
 }
 
 // List retrieves a page of tasks.
@@ -254,14 +320,11 @@ func pageQuery(pageNum, pageSize int, sortBy string) url.Values {
 }
 
 func (c *Client) listQuery(ctx context.Context, path string, q url.Values) ([]Task, error) {
-	var tasks []Task
-	if err := c.doJSON(ctx, http.MethodGet, path, q, nil, &tasks, nil); err != nil {
-		return nil, err
-	}
-	return tasks, nil
+	page, err := c.listPage(ctx, path, q)
+	return page.Data, err
 }
 
-// UsageFilter selects GET /openapi/v1/usage/tasks.
+// UsageFilter selects GET /openapi/v2/usage/tasks.
 // Times are RFC 3339 strings passed through to the API.
 type UsageFilter struct {
 	PageNum   int
@@ -271,10 +334,11 @@ type UsageFilter struct {
 	EndTime   string
 	Endpoints string
 	Status    string
+	Sources   string
 }
 
 // ListUsage returns a page of usage records (Studio and Enterprise keys).
-func (c *Client) ListUsage(ctx context.Context, f UsageFilter) ([]Task, error) {
+func (c *Client) ListUsage(ctx context.Context, f UsageFilter) (TaskPage, error) {
 	q := pageQuery(f.PageNum, f.PageSize, f.SortBy)
 	if f.StartTime != "" {
 		q.Set("start_time", f.StartTime)
@@ -288,10 +352,13 @@ func (c *Client) ListUsage(ctx context.Context, f UsageFilter) ([]Task, error) {
 	if f.Status != "" {
 		q.Set("status", f.Status)
 	}
-	return c.listQuery(ctx, "/openapi/v1/usage/tasks", q)
+	if f.Sources != "" {
+		q.Set("sources", f.Sources)
+	}
+	return c.listPage(ctx, "/openapi/v2/usage/tasks", q)
 }
 
-// AnimationLibraryQuery filters GET /openapi/v1/animations/library.
+// AnimationLibraryQuery filters GET /openapi/v2/animations/library.
 type AnimationLibraryQuery struct {
 	Search      string
 	Category    string
@@ -315,7 +382,7 @@ func (c *Client) AnimationLibrary(ctx context.Context, q AnimationLibraryQuery) 
 		v.Set("action_ids", q.ActionIDs)
 	}
 	var raw json.RawMessage
-	if err := c.doJSON(ctx, http.MethodGet, "/openapi/v1/animations/library", v, nil, &raw, nil); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, "/openapi/v2/animations/library", v, nil, &raw, nil); err != nil {
 		return nil, err
 	}
 	return raw, nil
@@ -329,7 +396,7 @@ func (c *Client) Delete(ctx context.Context, path string) error {
 // GetBalance returns account balance.
 func (c *Client) GetBalance(ctx context.Context) (map[string]any, error) {
 	var out map[string]any
-	if err := c.doJSON(ctx, http.MethodGet, "/openapi/v1/balance", nil, nil, &out, nil); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, "/openapi/v2/balance", nil, nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -351,7 +418,7 @@ func (c *Client) Download(ctx context.Context, assetURL string) ([]byte, error) 
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &APIError{StatusCode: resp.StatusCode, Body: string(data)}
+		return nil, decodeAPIError(resp.StatusCode, data, resp.Header)
 	}
 	return data, nil
 }
@@ -368,28 +435,33 @@ func (c *Client) Wait(ctx context.Context, path string, opts WaitOptions) (Task,
 	if opts.Interval <= 0 {
 		opts.Interval = 5 * time.Second
 	}
-	deadline := time.Time{}
 	if opts.Timeout > 0 {
-		deadline = time.Now().Add(opts.Timeout)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.Timeout)
+		defer cancel()
 	}
+	var last Task
 	for {
-		t, err := c.Get(ctx, path)
+		t, delay, err := c.getTask(ctx, path)
 		if err != nil {
-			return nil, err
+			return last, err
 		}
+		last = t
 		if opts.OnUpdate != nil {
 			opts.OnUpdate(t)
 		}
 		if t.Terminal() {
 			return t, nil
 		}
-		if !deadline.IsZero() && time.Now().After(deadline) {
-			return t, fmt.Errorf("wait timed out after %s (status=%s progress=%v)", opts.Timeout, t.Status(), t.Progress())
+		if delay < opts.Interval {
+			delay = opts.Interval
 		}
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return t, ctx.Err()
-		case <-time.After(opts.Interval):
+		case <-timer.C:
 		}
 	}
 }
@@ -397,6 +469,12 @@ func (c *Client) Wait(ctx context.Context, path string, opts WaitOptions) (Task,
 // WaitStream connects to the SSE stream at path (usually …/:id/stream) until terminal status.
 // Falls back to poll Wait if the stream cannot be opened.
 func (c *Client) WaitStream(ctx context.Context, streamPath string, opts WaitOptions) (Task, error) {
+	if opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.Timeout)
+		defer cancel()
+		opts.Timeout = 0 // Fallback polling shares the same deadline.
+	}
 	if c.APIKey == "" {
 		return nil, fmt.Errorf("missing API key: set --api-key, MESHY_API_KEY, or `meshy config set api_key <key>`")
 	}
@@ -434,12 +512,7 @@ func (c *Client) WaitStream(ctx context.Context, streamPath string, opts WaitOpt
 			base := strings.TrimSuffix(streamPath, "/stream")
 			return c.Wait(ctx, base, opts)
 		}
-		return nil, &APIError{StatusCode: resp.StatusCode, Body: string(data)}
-	}
-
-	deadline := time.Time{}
-	if opts.Timeout > 0 {
-		deadline = time.Now().Add(opts.Timeout)
+		return nil, decodeAPIError(resp.StatusCode, data, resp.Header)
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -448,18 +521,14 @@ func (c *Client) WaitStream(ctx context.Context, streamPath string, opts WaitOpt
 	scanner.Buffer(buf, 4*1024*1024)
 
 	var last Task
+	event := ""
 	for scanner.Scan() {
-		if !deadline.IsZero() && time.Now().After(deadline) {
-			if last != nil {
-				return last, fmt.Errorf("stream wait timed out after %s (status=%s)", opts.Timeout, last.Status())
-			}
-			return nil, fmt.Errorf("stream wait timed out after %s", opts.Timeout)
-		}
 		line := scanner.Text()
 		if line == "" || strings.HasPrefix(line, ":") {
 			continue
 		}
 		if strings.HasPrefix(line, "event:") {
+			event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 			continue
 		}
 		if !strings.HasPrefix(line, "data:") {
@@ -474,6 +543,15 @@ func (c *Client) WaitStream(ctx context.Context, streamPath string, opts WaitOpt
 		dec.UseNumber()
 		if err := dec.Decode(&t); err != nil {
 			continue
+		}
+		if event == "error" {
+			get := func(key string) string { value, _ := t[key].(string); return value }
+			code := 0
+			if value, ok := t["status_code"].(json.Number); ok {
+				n, _ := value.Int64()
+				code = int(n)
+			}
+			return last, &APIError{StatusCode: code, Body: payload, Type: get("type"), Code: get("code"), Message: get("message"), DocURL: get("doc_url")}
 		}
 		last = t
 		if opts.OnUpdate != nil {

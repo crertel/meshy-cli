@@ -45,6 +45,14 @@ func (p *Printer) PrintAny(v any) error {
 	switch t := v.(type) {
 	case api.Task:
 		return p.printTask(t)
+	case api.TaskPage:
+		if err := p.PrintAny(t.Data); err != nil {
+			return err
+		}
+		if t.HasMore {
+			fmt.Fprintln(p.Out, "More tasks available; use --page to fetch the next page.")
+		}
+		return nil
 	case []api.Task:
 		for i, task := range t {
 			if i > 0 {
@@ -93,6 +101,20 @@ func (p *Printer) printTask(t api.Task) error {
 		fmt.Fprintln(p.Out, "assets:")
 		for _, a := range assets {
 			fmt.Fprintf(p.Out, "  %-24s  %-10s  %s\n", a.Name, a.Kind, a.URL)
+		}
+	}
+	if output, ok := t["output"].(map[string]any); ok {
+		for _, key := range []string{"riggable", "animatable", "animation_type", "reasons", "printability", "print_repair_report", "target_polycount"} {
+			if value, exists := output[key]; exists {
+				data, err := json.MarshalIndent(value, "", "  ")
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(p.Out, "%s: %s\n", key, data)
+			}
+		}
+		if low, ok := output["low_poly"].(map[string]any); ok {
+			fmt.Fprintf(p.Out, "low_poly: status=%v id=%v\n", low["status"], low["id"])
 		}
 	}
 	// Common extra fields

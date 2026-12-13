@@ -1,6 +1,6 @@
 # meshy
 
-CLI for the [Meshy](https://www.meshy.ai) REST API (`https://api.meshy.ai`).
+CLI for the [Meshy](https://www.meshy.ai) REST API (`https://api.meshy.ai`). Core commands use **API v2**; Creative Lab uses its separate v1 endpoints. See [CHANGELOG.md](CHANGELOG.md) for releases.
 
 Three layers:
 
@@ -91,7 +91,7 @@ Default DB: `~/.config/meshy/meshy.db` (`--db` / `MESHY_DB`).
 ## Quick path: `ez`
 
 ```bash
-# Text → preview → textured refine → download
+# Text → textured model in one task → download
 meshy ez textured-3d \
   --prompt "beefcake minotaur" \
   --profile game-hero \
@@ -102,7 +102,7 @@ meshy ez textured-3d \
 meshy ez image-to-3d --image ./photo.png --profile game-lowpoly -o ./out/hero
 
 # Multi-view images
-meshy ez multi-image-to-3d --images front.png,side.png,back.png -o ./out/multi
+meshy ez multi-image-to-3d --image-files front.png,side.png,back.png -o ./out/multi
 
 # Image-to-image (2D transform)
 meshy ez image-to-image --image ref.png --prompt "cyberpunk style" -o ./out/i2i
@@ -148,7 +148,7 @@ Global flag (applies to create / download / ez):
 | `fast` | Minimal defaults, glb |
 
 ```bash
-meshy --profile cinema text-to-3d create-preview --prompt "…" --sync
+meshy --profile cinema text-to-3d create --prompt "…" --sync
 ```
 
 **User profiles (CRUD, SQLite):**
@@ -168,7 +168,7 @@ Built-ins cannot be deleted. Explicit flags always win over the profile.
 ## Create flags
 
 Every resource `create` accepts convenience flags mapped to Meshy JSON fields
-(plus `--body` / `--body-file` for anything else). Flags only send values when set.
+(plus `--body` / `--body-file` for anything else). Flags only send values when set; profile defaults and the default texture model are added where the endpoint accepts them. The API rejects unknown or inapplicable fields. Explicit flags override JSON and profile defaults.
 
 Common examples:
 
@@ -186,8 +186,8 @@ meshy image-to-3d create \
 
 meshy retexture create \
   --input-task-id <id> \
-  --text-style-prompt "gold armor" \
-  --enable-original-uv --enable-pbr \
+  --texture-prompt "gold armor" \
+  --uv-mode preserve --enable-pbr \
   --sync --download
 
 meshy animation create \
@@ -209,7 +209,7 @@ meshy animation create --rig-task-id <id> --action-ids 10,25,92
 meshy animation create --rig-task-id <id> --motion-task-id <text-to-motion-id>
 
 meshy image-to-3d create --image-file ./a.png --geometry-resolution 2k --ai-model meshy-7.1
-meshy image-to-3d create --image-file ./a.png --model-type smart-topology --ai-model meshy-t2.5 --target-polycount 8000
+meshy image-to-3d create --image-file ./a.png --ai-model meshy-t2.5 --target-polycount 8000
 
 meshy creative-lab keycap build create --input-task-id <id> --candidate-id <candidate>
 meshy creative-lab fidget-pixel build create --input-task-id <id> --shape hex --grid-size 16 --output-format 3mf
@@ -218,11 +218,11 @@ meshy creative-lab fidget-collapsible create --image-file ./photo.png --sync --d
 meshy --metadata user=alex@example.com --metadata team=fab image-to-3d create --image-file ./a.png
 ```
 
-`latest` on text-to-3d, image-to-3d, and multi-image-to-3d is `meshy-7.1`. On retexture, `latest` is `meshy-7` (`meshy-7.1` is rejected there). `meshy-5` is retired. `model_type: lowpoly` retires on 2026-10-30; use `smart-topology` with `meshy-t2.5` or `meshy-t2`.
+`latest` on 3D generation resolves to `meshy-7.5` as of December 8, 2026. Built-in profiles pin `meshy-7.5`; set `--ai-model` to choose another model, including `meshy-t2.5` or the quad-generating `meshy-t3-preview`. Geometry and texture models are separate: use `--texture-model meshy-7`, `meshy-n1`, or `meshy-6-lite` where supported. The CLI supplies `meshy-7` when a textured request has no texture model. `meshy-7` geometry retires December 31, 2026; its texture model remains available. `meshy-5`, `meshy-t1`, and `model_type: lowpoly` are retired.
 
 `--name` is the download filename prefix. The API task name is `--task-name`.
 
-Deprecated Meshy fields (`ultra_mode`, `hd_texture`, `symmetry_mode`, `art_style`, `is_a_t_pose`) are **not** exposed as flags; use `--body` if you need them. `geometry_resolution` replaces `ultra_mode`. Rigging `texture_image_url` is deprecated: omit it so the rig keeps the model's textures.
+Removed v1 fields such as `ultra_mode`, `hd_texture`, `symmetry_mode`, `art_style`, and `is_a_t_pose` are rejected by v2. Use `geometry_resolution`, `texture_resolution`, and `pose_mode` where appropriate. Rigging uses textures embedded in the model; omit `texture_image_url`.
 
 Local paths work for images and models where the API accepts a URL or data URI
 (`--image-url`, `--image-file`, `--image-urls`, `--model-url`, …).
@@ -235,8 +235,8 @@ get | list | delete | wait [--stream] | stream | assets | download
 ```
 
 ```bash
-meshy text-to-3d create-preview --prompt "a mug" --sync
-meshy text-to-3d create-refine --preview-task-id <id> --enable-pbr --sync --download
+meshy text-to-3d create --prompt "a mug" --sync
+meshy text-to-3d create --prompt "a mug" --texture-model meshy-7 --enable-pbr --sync --download
 
 # Wait: poll (default) or SSE stream
 meshy image-to-3d wait <id>
@@ -255,8 +255,8 @@ Resource families:
 
 | Group | Commands |
 |-------|----------|
-| generation | `text-to-3d`, `image-to-3d`, `multi-image-to-3d` |
-| postprocess | `remesh`, `convert`, `resize`, `uv-unwrap`, `retexture`, `rigging`, `animation`, `text-to-motion` |
+| generation | `text-to-3d`, `image-to-3d`, `multi-image-to-3d`, `relief` |
+| postprocess | `remesh`, `convert`, `resize`, `uv-unwrap`, `model-edit`, `retexture`, `rigging`, `rigging-check`, `animation`, `text-to-motion`, `video-to-motion` |
 | image | `text-to-image`, `image-to-image` |
 | print | `print multi-color`, `print analyze`, `print repair`, `print split` |
 | creative-lab | `creative-lab <product> prototype\|build`; `fidget-collapsible` is a single stage |
@@ -266,9 +266,10 @@ Creative Lab products: `keychain`, `fridge-magnet`, `figure`, `vinyl-figure`, `b
 
 Notes:
 
-- Rigging and animation both support `list`.
+- All core task verbs use `/openapi/v2/tasks`; resource lists supply the correct task-type filter. JSON lists return `{ "data": [...], "has_more": true|false }`. Creative Lab lists remain arrays.
+- `tasks list` is the local session/tag history; `<resource> list` queries Meshy. `tasks check` reads old tracked v1 tasks through v2.
 - `list --sort` sends `sort_by` (default on the API is `-created_at`).
-- Asset discovery covers `model_urls`, `image_urls`, nested `result.*_url` (including animation and text-to-motion clips), and **`texture_urls`** PBR maps (`base_color`, `normal`, …).
+- Asset discovery covers v2 `output`, Creative Lab results, images, motion clips, and PBR maps. Additional low-poly models have names such as `low_poly_glb`; `--format glb` downloads both GLBs, while `--format low_poly_glb` selects only the low-poly version. Multi-material textures retain distinct filenames.
 
 ## Image models / animation library
 
@@ -279,9 +280,42 @@ meshy animation library --category Fighting --search walk
 meshy usage list --start 2026-08-01T00:00:00Z --endpoint image-to-3d,text-to-3d-refine
 ```
 
-Image `ai_model` values: `nano-banana`, `nano-banana-2`, `nano-banana-2-lite`, `nano-banana-pro`, `gpt-image-2`, `gpt-image-2-5-flare`, `gpt-image-2-5-sunburst`.
+Image `ai_model` values: `nano-banana`, `nano-banana-2`, `nano-banana-2-lite`, `nano-banana-pro`, `gpt-image-2`, `gpt-image-2-5-flare`, `gpt-image-2-5-sunburst`, `gpt-image-2-6-flare`, `gpt-image-2-6-sunburst`.
 
-The animation catalog is `GET /openapi/v1/animations/library` and requires an API key.
+The animation catalog is `GET /openapi/v2/animations/library` and requires an API key.
+
+## New generation and processing options
+
+```bash
+# Quad geometry with an automatically chosen face count
+meshy image-to-3d create --image-file photo.png \
+  --ai-model meshy-t3-preview --auto-polycount --texture-model meshy-7 --sync --download
+
+# Detailed model plus a separate low-poly model
+meshy image-to-3d create --image-file photo.png --ai-model meshy-7.5 \
+  --add-low-poly --low-poly-detail high --low-poly-target-formats obj,fbx --sync --download
+
+meshy model-edit create --input-task-id <id> --prompt "make the ears longer" --selection-face-indices 0,12,25
+meshy rigging-check create --input-task-id <id> --sync
+meshy rigging create --input-task-id <id> --skeleton-template ue5_mannequin --include-fingers --sync
+meshy video-to-motion create --video-file ./walk.mp4 --sync --download
+meshy relief create --image-file photo.png --variant high --size-mm 100 --color-mapping --sync --download
+meshy print split create --input-task-id <id> --keep-texture --sync --download
+meshy usage list --sources api,web,agent
+```
+
+Relief also supports carving depth/mode, base thickness/removal, bend angle/axis/mode, mesh resolution, and depth-map-only output with `--should-generate-model=false`. Video inputs accept local MP4, MOV, or AVI files, public URLs, and data URIs.
+
+## Migrating from 0.2
+
+- `text-to-3d create` and `ez textured-3d` create geometry and texture in one task. EZ manifests use `task_id`; hooks should use `MESHY_TASK_ID` or `{{task_id}}` instead of preview/refine IDs.
+- Deprecated `create-preview` and `create-refine` commands remain available until Meshy retires that workflow on March 15, 2027. They read results through the v2 task routes.
+- Retexture's old `--text-style-prompt`, `--image-style-url`, `--ai-model`, and `--enable-original-uv` options translate to v2 fields. Prefer `--texture-prompt`, `--texture-image-url`, `--texture-model`, and `--uv-mode`.
+- Image-to-3D's legacy `--model-type smart-topology` selects Meshy T2.5 if no model is given. Prefer `--ai-model` directly.
+- Image generation defaults to a transparent background. Use `--background opaque` to retain a scene; the old `--remove-background=false` also translates to this.
+- Remesh no longer converts formats or resizes models as side effects. Use `convert` or `resize`.
+- Image-to-3D, Multi-Image-to-3D, and Retexture default to GLB only. Profiles and create-time `--format` requests populate `target_formats`; explicit `--target-formats` wins.
+- API v2 changes default rigging skeletons to Mixamo and changes printing size behavior. See Meshy's [migration guide](https://docs.meshy.ai/en/api/migrate-to-v2) before relying on the previous bone names, units, or print dimensions.
 
 ## Sessions & tags
 

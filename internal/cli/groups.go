@@ -116,10 +116,10 @@ func (app *App) usageCmd() *cobra.Command {
 	}
 	var pageNum, pageSize int
 	var sortBy, start, end, status string
-	var endpoints []string
+	var endpoints, sources []string
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List usage records (GET /openapi/v1/usage/tasks)",
+		Short: "List usage records (GET /openapi/v2/usage/tasks)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := RequireAPIKey(app.Client.APIKey); err != nil {
 				return err
@@ -132,6 +132,7 @@ func (app *App) usageCmd() *cobra.Command {
 				EndTime:   end,
 				Endpoints: strings.Join(endpoints, ","),
 				Status:    status,
+				Sources:   strings.Join(sources, ","),
 			})
 			if err != nil {
 				return err
@@ -145,6 +146,7 @@ func (app *App) usageCmd() *cobra.Command {
 	list.Flags().StringVar(&start, "start", "", "Window start, RFC 3339 (default: 30 days before --end)")
 	list.Flags().StringVar(&end, "end", "", "Window end, RFC 3339 (default: now)")
 	list.Flags().StringSliceVar(&endpoints, "endpoint", nil, "Endpoint names to include (image-to-3d, animate, …)")
+	list.Flags().StringSliceVar(&sources, "sources", nil, "Usage sources: api,web,agent (default: api)")
 	list.Flags().StringVar(&status, "status", "", "Terminal status filter (SUCCEEDED, FAILED, …)")
 	cmd.AddCommand(list)
 	return cmd

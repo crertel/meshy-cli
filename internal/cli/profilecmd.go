@@ -201,6 +201,7 @@ func (app *App) profileDeleteCmd() *cobra.Command {
 type profileFlagSet struct {
 	description      string
 	aiModel          string
+	textureModel     string
 	targetPoly       int
 	downloadFormats  string
 	shouldRemesh     bool
@@ -212,6 +213,7 @@ type profileFlagSet struct {
 
 func addProfileFieldFlags(cmd *cobra.Command, f *profileFlagSet) {
 	cmd.Flags().StringVar(&f.description, "description", "", "Profile description")
+	cmd.Flags().StringVar(&f.textureModel, "texture-model", "", "Default texture_model")
 	cmd.Flags().StringVar(&f.aiModel, "ai-model", "", "Default ai_model")
 	cmd.Flags().IntVar(&f.targetPoly, "target-polycount", 0, "Default target_polycount")
 	cmd.Flags().StringVar(&f.downloadFormats, "download-formats", "", "Comma-separated formats (glb,fbx,…)")
@@ -225,6 +227,9 @@ func addProfileFieldFlags(cmd *cobra.Command, f *profileFlagSet) {
 func applyProfileFlagSet(p *Profile, f profileFlagSet, cmd *cobra.Command) {
 	if cmd.Flags().Changed("description") {
 		p.Description = f.description
+	}
+	if cmd.Flags().Changed("texture-model") {
+		p.TextureModel = f.textureModel
 	}
 	if cmd.Flags().Changed("ai-model") {
 		p.AIModel = f.aiModel
@@ -265,4 +270,3 @@ func splitCSV(s string) []string {
 	}
 	return out
 }
-

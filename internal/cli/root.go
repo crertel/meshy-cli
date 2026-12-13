@@ -64,8 +64,8 @@ func (app *App) buildRoot() *cobra.Command {
 		Long: `meshy is a resource-oriented CLI for https://api.meshy.ai.
 
 Resource families:
-  generation   text-to-3d, image-to-3d, multi-image-to-3d
-  postprocess  remesh, convert, resize, uv-unwrap, retexture, rigging, animation, text-to-motion
+  generation   text-to-3d, image-to-3d, multi-image-to-3d, relief
+  postprocess  remesh, convert, resize, uv-unwrap, model-edit, retexture, rigging, rigging-check, animation, text-to-motion, video-to-motion
   image        text-to-image, image-to-image
   print        print multi-color | analyze | repair | split
   creative-lab creative-lab <product> prototype|build, or fidget-collapsible
@@ -89,7 +89,7 @@ Install (Nix flakes):
 Examples:
   meshy ez textured-3d --prompt "beefcake minotaur" --profile game-hero --name minotaur
   meshy ez image-to-3d --image ./photo.png -o ./out --post 'xviewer {{glb}} &'
-  meshy --profile cinema text-to-3d create-preview --prompt "mug" --sync
+  meshy --profile cinema text-to-3d create --prompt "mug" --sync
   meshy text-to-3d download <id> --format glb,fbx --textures
   meshy balance get --json`,
 		SilenceUsage:  true,
@@ -206,7 +206,7 @@ func (app *App) ctx() context.Context {
 }
 
 // Version is the meshy CLI release.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 func (app *App) versionCmd() *cobra.Command {
 	return &cobra.Command{

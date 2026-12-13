@@ -101,10 +101,8 @@ Use --session / --tag filters. check refreshes remote status for a batch.`,
 			var results []map[string]any
 			for _, t := range tasks {
 				path := t.RemotePath
-				if path == "" {
-					if res, ok := api.ResourceByName(t.Resource); ok {
-						path = res.TaskPath(t.ID)
-					}
+				if res, ok := api.ResourceByName(t.Resource); ok {
+					path = res.TaskPath(t.ID)
 				}
 				if path == "" {
 					results = append(results, map[string]any{"id": t.ID, "error": "unknown resource path"})

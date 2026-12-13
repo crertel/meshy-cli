@@ -71,3 +71,23 @@ func ResolveImageInput(s string) (string, error) {
 	// treat as local path
 	return ImageFileToDataURI(s)
 }
+
+// ResolveModelInput encodes local model files consistently for resource and EZ commands.
+func ResolveModelInput(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") || strings.HasPrefix(value, "data:") {
+		return value, nil
+	}
+	data, err := os.ReadFile(value)
+	if err != nil {
+		return "", fmt.Errorf("model-url: %w", err)
+	}
+	mime := "application/octet-stream"
+	switch strings.ToLower(filepath.Ext(value)) {
+	case ".glb":
+		mime = "model/gltf-binary"
+	case ".gltf":
+		mime = "model/gltf+json"
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}

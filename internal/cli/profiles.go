@@ -17,6 +17,7 @@ type Profile struct {
 	Source      string `json:"source,omitempty"` // "builtin" | "user"
 
 	// Generation defaults (merged into create bodies when unset)
+	TextureModel    string `json:"texture_model,omitempty"`
 	AIModel         string `json:"ai_model,omitempty"`
 	ShouldRemesh    *bool  `json:"should_remesh,omitempty"`
 	TargetPolycount int    `json:"target_polycount,omitempty"`
@@ -32,34 +33,34 @@ type Profile struct {
 // BuiltinProfiles are the shipped opt-in defaults.
 var BuiltinProfiles = []Profile{
 	{
-		Name: "game-lowpoly", Description: "Realtime / engine: remesh to ~30k, glb. Not the retired lowpoly model_type; use --model-type smart-topology --ai-model meshy-t2.5 for that",
+		Name: "game-lowpoly", Description: "Realtime / engine: remesh to ~30k, glb. For Smart Topology use --ai-model meshy-t2.5",
 		Builtin: true, Source: "builtin",
-		AIModel: "latest", ShouldRemesh: boolPtr(true), TargetPolycount: 30000,
+		AIModel: "meshy-7.5", TextureModel: "meshy-7", ShouldRemesh: boolPtr(true), TargetPolycount: 30000,
 		EnablePBR: boolPtr(true), DownloadFormats: []string{"glb"},
 	},
 	{
 		Name: "game-hero", Description: "Character focal: medium poly, PBR, glb",
 		Builtin: true, Source: "builtin",
-		AIModel: "latest", ShouldRemesh: boolPtr(true), TargetPolycount: 50000,
+		AIModel: "meshy-7.5", TextureModel: "meshy-7", ShouldRemesh: boolPtr(true), TargetPolycount: 50000,
 		EnablePBR: boolPtr(true), DownloadFormats: []string{"glb"},
 	},
 	{
 		Name: "cinema", Description: "Higher fidelity: more poly, PBR, glb+fbx+texture maps",
 		Builtin: true, Source: "builtin",
-		AIModel: "latest", ShouldRemesh: boolPtr(true), TargetPolycount: 100000,
+		AIModel: "meshy-7.5", TextureModel: "meshy-7", ShouldRemesh: boolPtr(true), TargetPolycount: 100000,
 		EnablePBR:       boolPtr(true),
 		DownloadFormats: []string{"glb", "fbx"}, DownloadTextures: true,
 	},
 	{
 		Name: "print", Description: "Print-oriented downloads (stl); moderate poly",
 		Builtin: true, Source: "builtin",
-		AIModel: "latest", ShouldRemesh: boolPtr(true), TargetPolycount: 40000,
+		AIModel: "meshy-7.5", TextureModel: "meshy-7", ShouldRemesh: boolPtr(true), TargetPolycount: 40000,
 		DownloadFormats: []string{"stl", "glb"},
 	},
 	{
-		Name: "fast", Description: "Cheap/quick defaults: latest model, glb only",
+		Name: "fast", Description: "Minimal defaults: Meshy 7.5, glb only",
 		Builtin: true, Source: "builtin",
-		AIModel: "latest", DownloadFormats: []string{"glb"},
+		AIModel: "meshy-7.5", TextureModel: "meshy-7", DownloadFormats: []string{"glb"},
 	},
 }
 
@@ -191,6 +192,9 @@ func MergeProfile(base, patch Profile) Profile {
 	if patch.Description != "" {
 		out.Description = patch.Description
 	}
+	if patch.TextureModel != "" {
+		out.TextureModel = patch.TextureModel
+	}
 	if patch.AIModel != "" {
 		out.AIModel = patch.AIModel
 	}
@@ -242,6 +246,7 @@ func ApplyProfileToBody(body map[string]any, p Profile) {
 		}
 	}
 	setIfMissing("ai_model", p.AIModel)
+	setIfMissing("texture_model", p.TextureModel)
 	if p.ShouldRemesh != nil {
 		setIfMissing("should_remesh", *p.ShouldRemesh)
 	}

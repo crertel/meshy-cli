@@ -45,7 +45,7 @@ func (app *App) downloadTaskAssets(res api.Resource, id string, t api.Task, opts
 	formats := opts.resolveFormats()
 	all := opts.all
 	textures := opts.textures
-	if app.Profile != nil && len(formats) == 0 && !all && len(opts.kinds) == 0 {
+	if app.Profile != nil && res.Group != "image" && res.Name != "text-to-motion" && len(formats) == 0 && !all && len(opts.kinds) == 0 {
 		formats = append(formats, app.Profile.DownloadFormats...)
 		if app.Profile.DownloadAll {
 			all = true
@@ -78,12 +78,19 @@ func (app *App) downloadTaskAssets(res api.Resource, id string, t api.Task, opts
 	}
 
 	saved := map[string]string{}
+	usedPaths := map[string]bool{}
 	for _, a := range selected {
 		data, err := app.Client.Download(app.ctx(), a.URL)
 		if err != nil {
 			return saved, fmt.Errorf("download %s: %w", a.Name, err)
 		}
 		path := filepath.Join(outDir, a.SuggestedFilename(slug))
+		original := path
+		for suffix := 2; usedPaths[path]; suffix++ {
+			ext := filepath.Ext(original)
+			path = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(original, ext), suffix, ext)
+		}
+		usedPaths[path] = true
 		if err := os.WriteFile(path, data, 0o644); err != nil {
 			return saved, err
 		}
