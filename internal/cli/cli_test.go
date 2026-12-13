@@ -671,7 +671,6 @@ func TestCreateFlagsCoverage(t *testing.T) {
 		"--enable-pbr",
 		"--pose-mode", "a-pose",
 		"--decimation-mode", "2",
-		"--alpha-thumbnail",
 		"--multi-view-thumbnails",
 		"--auto-size",
 		"--origin-at", "center",
@@ -776,7 +775,6 @@ func TestUpdatedAPIFlags(t *testing.T) {
 		"--prompt", "a character waving",
 		"--duration", "3",
 		"--mode", "swift",
-		"--task-name", "wave",
 	)
 	run("animation", "create",
 		"--rig-task-id", "rig-1",
@@ -788,7 +786,7 @@ func TestUpdatedAPIFlags(t *testing.T) {
 		"--shape", "hex",
 		"--grid-size", "16",
 		"--output-format", "3mf",
-		"--candidate-id", "cand-1",
+		"--task-name", "board",
 	)
 	run("creative-lab", "keychain", "prototype", "create",
 		"--image-url", "https://example.com/a.png",
@@ -805,7 +803,7 @@ func TestUpdatedAPIFlags(t *testing.T) {
 		t.Fatalf("connector_size: %#v", split["connector_size"])
 	}
 	motion := bodies[1]
-	if motion["mode"] != "swift" || motion["name"] != "wave" || motion["duration"].(float64) != 3 {
+	if motion["mode"] != "swift" || motion["prompt"] != "a character waving" || motion["duration"].(float64) != 3 {
 		t.Fatalf("motion: %#v", motion)
 	}
 	anim := bodies[2]
@@ -816,7 +814,7 @@ func TestUpdatedAPIFlags(t *testing.T) {
 	pixel := bodies[3]
 	opts, _ := pixel["options"].(map[string]any)
 	out, _ := pixel["output"].(map[string]any)
-	if opts["shape"] != "hex" || int(opts["grid_size"].(float64)) != 16 || out["format"] != "3mf" || pixel["candidate_id"] != "cand-1" {
+	if opts["shape"] != "hex" || int(opts["grid_size"].(float64)) != 16 || out["format"] != "3mf" || pixel["name"] != "board" {
 		t.Fatalf("pixel: %#v", pixel)
 	}
 	if _, ok := pixel["shape"]; ok {

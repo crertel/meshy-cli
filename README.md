@@ -220,7 +220,7 @@ meshy --metadata user=alex@example.com --metadata team=fab image-to-3d create --
 
 `latest` on 3D generation resolves to `meshy-7.5` as of December 8, 2026. Built-in profiles pin `meshy-7.5`; set `--ai-model` to choose another model, including `meshy-t2.5` or the quad-generating `meshy-t3-preview`. Geometry and texture models are separate: use `--texture-model meshy-7`, `meshy-n1`, or `meshy-6-lite` where supported. The CLI supplies `meshy-7` when a textured request has no texture model. `meshy-7` geometry retires December 31, 2026; its texture model remains available. `meshy-5`, `meshy-t1`, and `model_type: lowpoly` are retired.
 
-`--name` is the download filename prefix. The API task name is `--task-name`.
+`--name` is the download filename prefix. Creative Lab accepts a task name with `--task-name`. API v2 create bodies do not.
 
 Removed v1 fields such as `ultra_mode`, `hd_texture`, `symmetry_mode`, `art_style`, and `is_a_t_pose` are rejected by v2. Use `geometry_resolution`, `texture_resolution`, and `pose_mode` where appropriate. Rigging uses textures embedded in the model; omit `texture_image_url`.
 

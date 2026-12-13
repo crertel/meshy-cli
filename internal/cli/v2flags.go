@@ -7,37 +7,51 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/crertel/meshy-cli/internal/api"
 	"github.com/spf13/cobra"
 )
 
-func addV2CreateFlags(cmd *cobra.Command) {
-	cmd.Flags().String("texture-model", "", "Texture model: meshy-7 (CLI default), meshy-n1, meshy-6-lite")
-	cmd.Flags().String("uv-mode", "", "Retexture UV layout: auto | preserve | regenerate")
-	cmd.Flags().String("background", "", "Image background: transparent (API default) | opaque")
-	cmd.Flags().String("skeleton-template", "", "Rigging skeleton template (v2 default: mixamo)")
-	cmd.Flags().String("low-poly-detail", "", "Additional low-poly detail: low | high")
-	cmd.Flags().String("variant", "", "Relief variant: low | high")
-	cmd.Flags().String("carving-mode", "", "Relief carving: emboss | engrave")
-	cmd.Flags().String("bend-mode", "", "Relief bend: off | convex | concave")
-	cmd.Flags().String("bend-axis", "", "Relief bend axis: xz | yz")
-	cmd.Flags().String("video-url", "", "Video URL, data URI, or local MP4/MOV/AVI path")
-	cmd.Flags().String("video-file", "", "Local MP4/MOV/AVI video (converted to a data URI)")
-	cmd.Flags().Bool("auto-polycount", false, "Choose the face count automatically (omit target-polycount)")
-	cmd.Flags().Bool("add-low-poly", false, "Also generate a low-poly model (Meshy 7.5)")
-	cmd.Flags().Bool("include-fingers", false, "Include finger bones in a biped rig")
-	cmd.Flags().Bool("keep-texture", false, "Keep textures on split parts")
-	cmd.Flags().Bool("should-generate-model", false, "Relief: generate the mesh (false returns only the depth map)")
-	cmd.Flags().Bool("remove-base", false, "Relief: remove the base and background")
-	cmd.Flags().Bool("color-mapping", false, "Relief: color the model from the photo")
-	cmd.Flags().Int("thumbnail-resolution", 0, "Preview dimensions: 512 | 1024")
-	cmd.Flags().Int("mesh-resolution", 0, "Relief mesh resolution: 512–2048")
-	cmd.Flags().Float64("size-mm", 0, "Relief size in millimeters")
-	cmd.Flags().Float64("carving-depth-mm", 0, "Relief carving depth in millimeters")
-	cmd.Flags().Float64("base-thickness-mm", 0, "Relief base thickness in millimeters")
-	cmd.Flags().Float64("removal-threshold", 0, "Relief background removal threshold (0.01–1)")
-	cmd.Flags().Float64("bend-angle", 0, "Relief bend angle in degrees")
-	cmd.Flags().StringSlice("low-poly-target-formats", nil, "Additional low-poly output formats")
-	cmd.Flags().IntSlice("selection-face-indices", nil, "Model Edit: face indices to reshape")
+func addV2CreateFlags(cmd *cobra.Command, res api.Resource) {
+	on := func(field string, add func()) {
+		if acceptsField(res.Name, field) {
+			add()
+		}
+	}
+	on("texture_model", func() {
+		cmd.Flags().String("texture-model", "", "Texture model: meshy-7 (CLI default), meshy-n1, meshy-6-lite")
+	})
+	on("uv_mode", func() { cmd.Flags().String("uv-mode", "", "Retexture UV layout: auto | preserve | regenerate") })
+	on("background", func() { cmd.Flags().String("background", "", "Image background: transparent (API default) | opaque") })
+	on("skeleton_template", func() { cmd.Flags().String("skeleton-template", "", "Rigging skeleton template (v2 default: mixamo)") })
+	on("low_poly_detail", func() { cmd.Flags().String("low-poly-detail", "", "Additional low-poly detail: low | high") })
+	on("variant", func() { cmd.Flags().String("variant", "", "Relief variant: low | high") })
+	on("carving_mode", func() { cmd.Flags().String("carving-mode", "", "Relief carving: emboss | engrave") })
+	on("bend_mode", func() { cmd.Flags().String("bend-mode", "", "Relief bend: off | convex | concave") })
+	on("bend_axis", func() { cmd.Flags().String("bend-axis", "", "Relief bend axis: xz | yz") })
+	on("video_url", func() {
+		cmd.Flags().String("video-url", "", "Video URL, data URI, or local MP4/MOV/AVI path")
+		cmd.Flags().String("video-file", "", "Local MP4/MOV/AVI video (converted to a data URI)")
+	})
+	on("auto_polycount", func() {
+		cmd.Flags().Bool("auto-polycount", false, "Choose the face count automatically (omit target-polycount)")
+	})
+	on("add_low_poly", func() { cmd.Flags().Bool("add-low-poly", false, "Also generate a low-poly model (Meshy 7.5)") })
+	on("include_fingers", func() { cmd.Flags().Bool("include-fingers", false, "Include finger bones in a biped rig") })
+	on("keep_texture", func() { cmd.Flags().Bool("keep-texture", false, "Keep textures on split parts") })
+	on("should_generate_model", func() {
+		cmd.Flags().Bool("should-generate-model", false, "Generate the mesh (false returns only the depth map)")
+	})
+	on("remove_base", func() { cmd.Flags().Bool("remove-base", false, "Remove the base and background") })
+	on("color_mapping", func() { cmd.Flags().Bool("color-mapping", false, "Color the model from the photo") })
+	on("thumbnail_resolution", func() { cmd.Flags().Int("thumbnail-resolution", 0, "Preview dimensions: 512 | 1024") })
+	on("mesh_resolution", func() { cmd.Flags().Int("mesh-resolution", 0, "Relief mesh resolution: 512–2048") })
+	on("size_mm", func() { cmd.Flags().Float64("size-mm", 0, "Relief size in millimeters") })
+	on("carving_depth_mm", func() { cmd.Flags().Float64("carving-depth-mm", 0, "Relief carving depth in millimeters") })
+	on("base_thickness_mm", func() { cmd.Flags().Float64("base-thickness-mm", 0, "Relief base thickness in millimeters") })
+	on("removal_threshold", func() { cmd.Flags().Float64("removal-threshold", 0, "Relief background removal threshold (0.01–1)") })
+	on("bend_angle", func() { cmd.Flags().Float64("bend-angle", 0, "Relief bend angle in degrees") })
+	on("low_poly_target_formats", func() { cmd.Flags().StringSlice("low-poly-target-formats", nil, "Additional low-poly output formats") })
+	on("selection_face_indices", func() { cmd.Flags().IntSlice("selection-face-indices", nil, "Face indices to reshape") })
 }
 
 func mergeV2CreateFlags(cmd *cobra.Command, body map[string]any) error {

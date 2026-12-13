@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 — 2026-12-12
+
+### Changed
+
+- Show each `create` command only the flags that endpoint accepts, including legacy aliases the CLI still translates.
+- Pin the Meshy API v2 OpenAPI document and fail CI when its paths or create fields drift from that pin.
+- Keep `--task-name` on Creative Lab, which accepts a task name. API v2 create bodies do not.
+
+### Added
+
+- `--pixel-type` for fidget-pixel prototypes (`person` or `other`).
+
 ## 0.3.0 — 2026-12-12
 
 ### Changed

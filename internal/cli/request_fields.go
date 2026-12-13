@@ -2,8 +2,9 @@ package cli
 
 import "strings"
 
-// Documented request fields from Meshy API v2 v0.287.0+39b815b54 (2026-12-08).
-// Used only to scope defaults, never to reject explicit JSON or future API fields.
+// Documented request fields from the pinned Meshy API v2 spec
+// (internal/api/testdata/openapi-v2.json). Used to scope defaults and create flags.
+// Explicit JSON via --body can still send fields the pin has not listed yet.
 var requestFields = map[string]string{
 	"text-to-3d":        "add_low_poly ai_model alpha_thumbnail auto_size decimation_mode enable_pbr geometry_resolution low_poly_detail low_poly_target_formats mode model_type moderation origin_at pose_mode preview_task_id prompt remove_lighting should_remesh should_texture target_formats target_polycount texture_image_url texture_model texture_prompt texture_resolution thumbnail_resolution topology",
 	"image-to-3d":       "add_low_poly ai_model auto_polycount auto_size decimation_mode enable_pbr geometry_resolution image_enhancement image_url input_task_id low_poly_detail low_poly_target_formats moderation multi_view_thumbnails origin_at pose_mode remove_lighting save_pre_remeshed_model should_remesh should_texture target_formats target_polycount texture_image_url texture_model texture_prompt texture_resolution thumbnail_resolution topology",
@@ -31,6 +32,27 @@ var requestFields = map[string]string{
 func acceptsField(resource, field string) bool {
 	for _, candidate := range strings.Fields(requestFields[resource]) {
 		if candidate == field {
+			return true
+		}
+	}
+	return false
+}
+
+// aliasOn reports legacy flags that prepareRequest translates before the request is sent.
+func aliasOn(resource, flag string) bool {
+	switch resource {
+	case "image-to-3d":
+		return flag == "model-type"
+	case "retexture":
+		switch flag {
+		case "text-style-prompt", "image-style-url", "image-style-file", "enable-original-uv":
+			return true
+		}
+	case "text-to-image":
+		return flag == "remove-background"
+	case "image-to-image":
+		switch flag {
+		case "remove-background", "image-url", "image-file":
 			return true
 		}
 	}

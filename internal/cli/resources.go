@@ -91,7 +91,7 @@ func (app *App) createPlainCmd(res api.Resource) *cobra.Command {
 	cmd.Flags().StringVar(&opts.bodyJSON, "body", "", "JSON request body")
 	cmd.Flags().StringVar(&opts.bodyFile, "body-file", "", "Path to JSON request body file")
 	addSyncDownloadFlags(cmd, &opts)
-	addCommonCreateFlags(cmd)
+	addCreateFlags(cmd, res)
 	return cmd
 }
 
@@ -119,7 +119,7 @@ func (app *App) createModeCmd(res api.Resource, mode string) *cobra.Command {
 	cmd.Flags().StringVar(&opts.bodyJSON, "body", "", "JSON request body")
 	cmd.Flags().StringVar(&opts.bodyFile, "body-file", "", "Path to JSON request body file")
 	addSyncDownloadFlags(cmd, &opts)
-	addCommonCreateFlags(cmd)
+	addCreateFlags(cmd, res)
 	return cmd
 }
 
@@ -135,104 +135,151 @@ func addSyncDownloadFlags(cmd *cobra.Command, opts *createOpts) {
 	cmd.Flags().StringArrayVar(&opts.post, "post", nil, "Shell after success (repeatable); cwd=output when downloading")
 }
 
-func addCommonCreateFlags(cmd *cobra.Command) {
-	addV2CreateFlags(cmd)
-	// Inputs / prompts
-	cmd.Flags().String("prompt", "", "Text prompt")
-	cmd.Flags().String("image-url", "", "Image URL, data URI, or local file path")
-	cmd.Flags().String("image-file", "", "Local image file (converted to data URI)")
-	cmd.Flags().StringSlice("image-urls", nil, "Multiple image URLs, data URIs, or local paths")
-	cmd.Flags().StringSlice("image-files", nil, "Local image files (converted to data URIs)")
-	cmd.Flags().StringSlice("reference-image-urls", nil, "image-to-image reference images (URL/path)")
-	cmd.Flags().String("model-url", "", "Input model URL or local path (data URI)")
-	cmd.Flags().String("input-task-id", "", "Upstream Meshy task id")
-	cmd.Flags().String("preview-task-id", "", "Preview task id (text-to-3d refine)")
-	cmd.Flags().String("negative-prompt", "", "What the generation should avoid")
-	cmd.Flags().String("task-name", "", "API task name (distinct from download --name)")
-	cmd.Flags().String("candidate-id", "", "Creative Lab build: candidate id from the prototype task")
+func addCreateFlags(cmd *cobra.Command, res api.Resource) {
+	if res.Legacy() {
+		addCreativeCreateFlags(cmd, res)
+		return
+	}
+	addV2CreateFlags(cmd, res)
+	on := func(field string, add func()) {
+		if acceptsField(res.Name, field) {
+			add()
+		}
+	}
+	on("prompt", func() { cmd.Flags().String("prompt", "", "Text prompt") })
+	if acceptsField(res.Name, "image_url") || aliasOn(res.Name, "image-url") {
+		cmd.Flags().String("image-url", "", "Image URL, data URI, or local file path")
+		cmd.Flags().String("image-file", "", "Local image file (converted to data URI)")
+	}
+	on("image_urls", func() {
+		cmd.Flags().StringSlice("image-urls", nil, "Multiple image URLs, data URIs, or local paths")
+		cmd.Flags().StringSlice("image-files", nil, "Local image files (converted to data URIs)")
+	})
+	on("reference_image_urls", func() {
+		cmd.Flags().StringSlice("reference-image-urls", nil, "Reference images (URL, data URI, or local path)")
+	})
+	on("model_url", func() { cmd.Flags().String("model-url", "", "Input model URL or local path (data URI)") })
+	on("input_task_id", func() { cmd.Flags().String("input-task-id", "", "Upstream Meshy task id") })
+	on("preview_task_id", func() { cmd.Flags().String("preview-task-id", "", "Preview task id (text-to-3d refine)") })
+	if acceptsField(res.Name, "model_type") || aliasOn(res.Name, "model-type") {
+		cmd.Flags().String("model-type", "", "Legacy pipeline alias: standard | smart-topology (prefer --ai-model)")
+	}
+	on("ai_model", func() {
+		cmd.Flags().String("ai-model", "", "AI model (latest, meshy-7.5, meshy-t3-preview, meshy-6-lite, meshy-t2.5, nano-banana, …). meshy-5 is retired")
+	})
+	on("topology", func() { cmd.Flags().String("topology", "", "triangle | quad") })
+	on("target_polycount", func() { cmd.Flags().Int("target-polycount", 0, "Target polycount") })
+	on("decimation_mode", func() { cmd.Flags().Int("decimation-mode", 0, "Adaptive decimation 1–4 (ultra…low)") })
+	on("should_remesh", func() { cmd.Flags().Bool("should-remesh", false, "Enable remesh phase") })
+	on("save_pre_remeshed_model", func() { cmd.Flags().Bool("save-pre-remeshed-model", false, "Also store pre-remesh GLB") })
+	on("pose_mode", func() { cmd.Flags().String("pose-mode", "", "a-pose | t-pose") })
+	on("geometry_resolution", func() {
+		cmd.Flags().String("geometry-resolution", "", "Geometry detail: standard | 2k | 4k (meshy-7.5 or meshy-7.1; endpoint/model limits apply)")
+	})
+	on("mode", func() {
+		cmd.Flags().String("mode", "", "Request mode (text-to-3d, text-to-motion prime|swift, print split auto|by_parts|by_color)")
+	})
+	on("duration", func() { cmd.Flags().Float64("duration", 0, "Text-to-motion clip length in seconds (2–10, step 0.5)") })
+	on("target_formats", func() {
+		cmd.Flags().StringSlice("target-formats", nil, "Output formats, CSV or repeatable (glb,fbx,obj,stl,usdz,3mf,blend)")
+	})
+	on("should_texture", func() { cmd.Flags().Bool("should-texture", false, "Enable texturing") })
+	on("enable_pbr", func() { cmd.Flags().Bool("enable-pbr", false, "Enable PBR maps") })
+	on("texture_prompt", func() { cmd.Flags().String("texture-prompt", "", "Texture text prompt") })
+	on("texture_image_url", func() {
+		cmd.Flags().String("texture-image-url", "", "Texture reference image URL, data URI, or local file")
+		cmd.Flags().String("texture-image-file", "", "Local texture guide image file")
+	})
+	on("texture_image_urls", func() {
+		cmd.Flags().StringSlice("texture-image-urls", nil, "1–4 texture reference views (multi-image-to-3d, Meshy 7)")
+		cmd.Flags().StringSlice("texture-image-files", nil, "Local files for --texture-image-urls")
+	})
+	on("texture_resolution", func() { cmd.Flags().String("texture-resolution", "", "Base color resolution: 2k | 4k | 8k") })
+	on("image_enhancement", func() { cmd.Flags().Bool("image-enhancement", false, "Input image enhancement (meshy-6+)") })
+	on("remove_lighting", func() { cmd.Flags().Bool("remove-lighting", false, "Remove baked lighting from textures") })
+	if aliasOn(res.Name, "text-style-prompt") {
+		cmd.Flags().String("text-style-prompt", "", "Legacy alias for Retexture --texture-prompt")
+		cmd.Flags().String("image-style-url", "", "Retexture: style image URL, data URI, or local path")
+		cmd.Flags().String("image-style-file", "", "Retexture: local style image file")
+		cmd.Flags().Bool("enable-original-uv", false, "Legacy alias for --uv-mode preserve (false selects regenerate)")
+	}
+	on("multiview_image_urls", func() {
+		cmd.Flags().StringSlice("multiview-image-urls", nil, "Retexture: 1–4 views of one object (requires texture_model meshy-7)")
+		cmd.Flags().StringSlice("multiview-image-files", nil, "Local files for --multiview-image-urls")
+	})
+	on("aspect_ratio", func() { cmd.Flags().String("aspect-ratio", "", "Image aspect ratio (1:1, 16:9, …)") })
+	on("generate_multi_view", func() { cmd.Flags().Bool("generate-multi-view", false, "Generate multi-view images") })
+	if aliasOn(res.Name, "remove-background") {
+		cmd.Flags().Bool("remove-background", false, "Legacy alias for --background transparent (true) or opaque (false)")
+	}
+	on("moderation", func() { cmd.Flags().Bool("moderation", false, "Content moderation on inputs") })
+	on("auto_size", func() { cmd.Flags().Bool("auto-size", false, "AI real-world size estimation") })
+	on("origin_at", func() { cmd.Flags().String("origin-at", "", "bottom | center (with auto-size / resize)") })
+	on("alpha_thumbnail", func() { cmd.Flags().Bool("alpha-thumbnail", false, "Render an RGBA thumbnail") })
+	on("multi_view_thumbnails", func() { cmd.Flags().Bool("multi-view-thumbnails", false, "Also render 4-view thumbnails") })
+	on("resize_height", func() { cmd.Flags().Float64("resize-height", 0, "Resize height in meters") })
+	on("resize_longest_side", func() { cmd.Flags().Float64("resize-longest-side", 0, "Resize longest side in meters") })
+	on("height_meters", func() { cmd.Flags().Float64("height-meters", 0, "Character height for rigging") })
+	on("animation_type", func() { cmd.Flags().String("animation-type", "", "Rigging skeleton: biped | quadruped") })
+	on("action_id", func() { cmd.Flags().Int("action-id", 0, "Animation action_id (see animation library)") })
+	on("action_ids", func() {
+		cmd.Flags().IntSlice("action-ids", nil, "Apply several library actions as clips in one file (max 10)")
+	})
+	on("motion_task_id", func() {
+		cmd.Flags().String("motion-task-id", "", "Text-to-motion or video-to-motion task to retarget (biped rigs only)")
+	})
+	on("rig_task_id", func() { cmd.Flags().String("rig-task-id", "", "Rigging task id (animation)") })
+	on("post_process", func() {
+		cmd.Flags().String("post-process-operation", "", "Animation post_process.operation_type: change_fps|fbx2usdz|extract_armature")
+		cmd.Flags().Int("post-process-fps", 0, "Animation post_process.fps (24|25|30|60)")
+	})
+	on("max_colors", func() { cmd.Flags().Int("max-colors", 0, "Multi-color print: palette size 1–16") })
+	on("style", func() { cmd.Flags().String("style", "", "Multi-color placement: realistic | cartoon") })
+	on("max_depth", func() { cmd.Flags().Int("max-depth", 0, "Multi-color quadtree depth (realistic style)") })
+	on("printer_brand", func() {
+		cmd.Flags().String("printer-brand", "", "Multi-color 3MF slicer preset: bambu, anycubic, creality, flashforge, snapmaker, elegoo, prusa, qidi, ankermake")
+	})
+	on("printer_type", func() { cmd.Flags().String("printer-type", "", "Analyze/repair wall check: fdm | sla | full_color") })
+	on("intended_print_height_mm", func() { cmd.Flags().Float64("intended-print-height-mm", 0, "Planned print height in millimeters") })
+	on("intended_print_longest_side_mm", func() {
+		cmd.Flags().Float64("intended-print-longest-side-mm", 0, "Planned print longest side in millimeters")
+	})
+	on("layout", func() { cmd.Flags().String("layout", "", "Print split arrangement: assembled | on_plate") })
+	on("connectors", func() { cmd.Flags().Bool("connectors", false, "Print split: add mortise-and-tenon connectors") })
+	on("connector_type", func() { cmd.Flags().String("connector-type", "", "Print split connector shape: cube | cylinder") })
+	on("connector_size", func() { cmd.Flags().Float64("connector-size", 0, "Print split connector size relative to the cut") })
+	on("connector_height", func() { cmd.Flags().Float64("connector-height", 0, "Print split connector height relative to the cut") })
+}
 
-	// Model / mesh
-	cmd.Flags().String("ai-model", "", "AI model (latest, meshy-7.5, meshy-t3-preview, meshy-6-lite, meshy-t2.5, nano-banana, …). meshy-5 is retired")
-	cmd.Flags().String("model-type", "", "Legacy pipeline alias: standard | smart-topology (prefer --ai-model)")
-	cmd.Flags().String("topology", "", "triangle | quad")
-	cmd.Flags().Int("target-polycount", 0, "Target polycount")
-	cmd.Flags().Int("decimation-mode", 0, "Adaptive decimation 1–4 (ultra…low)")
-	cmd.Flags().Bool("should-remesh", false, "Enable remesh phase")
-	cmd.Flags().Bool("save-pre-remeshed-model", false, "Also store pre-remesh GLB")
-	cmd.Flags().Bool("convert-format-only", false, "Removed in v2; use convert create")
-	cmd.Flags().String("pose-mode", "", "a-pose | t-pose")
-	cmd.Flags().String("geometry-resolution", "", "Geometry detail: standard | 2k | 4k (meshy-7.5 or meshy-7.1; endpoint/model limits apply)")
-	cmd.Flags().Int("seed", 0, "RNG seed (0 randomizes)")
-	cmd.Flags().Int("count", 0, "Number of text-to-3d candidates")
-	cmd.Flags().String("mode", "", "Request mode (text-to-motion prime|swift; print split auto|by_parts|by_color)")
-	cmd.Flags().Float64("duration", 0, "Text-to-motion clip length in seconds (2–10, step 0.5)")
-	cmd.Flags().StringSlice("target-formats", nil, "Output formats, CSV or repeatable (glb,fbx,obj,stl,usdz,3mf,blend)")
-
-	// Texturing (image/text-to-3d refine, multi-image)
-	cmd.Flags().Bool("should-texture", false, "Enable texturing")
-	cmd.Flags().Bool("enable-pbr", false, "Enable PBR maps")
-	cmd.Flags().String("texture-prompt", "", "Texture text prompt (generation refine / i2 3d)")
-	cmd.Flags().String("texture-image-url", "", "Texture reference image URL, data URI, or local file (deprecated on rigging)")
-	cmd.Flags().String("texture-image-file", "", "Local texture guide image file (deprecated on rigging)")
-	cmd.Flags().StringSlice("texture-image-urls", nil, "1–4 texture reference views (multi-image-to-3d, Meshy 7)")
-	cmd.Flags().StringSlice("texture-image-files", nil, "Local files for --texture-image-urls")
-	cmd.Flags().String("texture-resolution", "", "Base color resolution: 2k | 4k | 8k")
-	cmd.Flags().Bool("image-enhancement", false, "Input image enhancement (meshy-6+)")
-	cmd.Flags().Bool("remove-lighting", false, "Remove baked lighting from textures")
-
-	// Retexture-specific
-	cmd.Flags().String("text-style-prompt", "", "Legacy alias for Retexture --texture-prompt")
-	cmd.Flags().String("image-style-url", "", "Retexture: style image URL, data URI, or local path")
-	cmd.Flags().String("image-style-file", "", "Retexture: local style image file")
-	cmd.Flags().StringSlice("multiview-image-urls", nil, "Retexture: 1–4 views of one object (requires ai_model meshy-7)")
-	cmd.Flags().StringSlice("multiview-image-files", nil, "Local files for --multiview-image-urls")
-	cmd.Flags().Bool("enable-original-uv", false, "Legacy alias for --uv-mode preserve (false selects regenerate)")
-
-	// 2D image APIs
-	cmd.Flags().String("aspect-ratio", "", "Image aspect ratio (1:1, 16:9, …)")
-	cmd.Flags().Bool("generate-multi-view", false, "Generate multi-view images (2D APIs)")
-	cmd.Flags().Bool("remove-background", false, "Legacy alias for image --background transparent/opaque")
-
-	// Sizing / previews
-	cmd.Flags().Bool("moderation", false, "Content moderation on inputs")
-	cmd.Flags().Bool("auto-size", false, "AI real-world size estimation")
-	cmd.Flags().String("origin-at", "", "bottom | center (with auto-size / resize)")
-	cmd.Flags().Bool("alpha-thumbnail", false, "Text-to-3D: render RGBA thumbnail (other v2 previews are already transparent)")
-	cmd.Flags().Bool("multi-view-thumbnails", false, "Also render 4-view thumbnails")
-	cmd.Flags().Float64("resize-height", 0, "Resize height in meters")
-	cmd.Flags().Float64("resize-longest-side", 0, "Resize longest side in meters")
-
-	// Rigging / animation
-	cmd.Flags().Float64("height-meters", 0, "Character height for rigging")
-	cmd.Flags().String("animation-type", "", "Rigging skeleton: biped | quadruped")
-	cmd.Flags().Int("action-id", 0, "Animation action_id (see animation library)")
-	cmd.Flags().IntSlice("action-ids", nil, "Apply several library actions as clips in one file (max 10)")
-	cmd.Flags().String("motion-task-id", "", "Text-to-motion or video-to-motion task to retarget (biped rigs only)")
-	cmd.Flags().String("rig-task-id", "", "Rigging task id (animation)")
-	cmd.Flags().String("post-process-operation", "", "Animation post_process.operation_type: change_fps|fbx2usdz|extract_armature")
-	cmd.Flags().Int("post-process-fps", 0, "Animation post_process.fps (24|25|30|60)")
-
-	// Print
-	cmd.Flags().Int("max-colors", 0, "Multi-color print: palette size 1–16")
-	cmd.Flags().String("style", "", "Multi-color placement: realistic | cartoon")
-	cmd.Flags().Int("max-depth", 0, "Multi-color quadtree depth (realistic style)")
-	cmd.Flags().String("printer-brand", "", "Multi-color 3MF slicer preset: bambu, anycubic, creality, flashforge, snapmaker, elegoo, prusa, qidi, ankermake")
-	cmd.Flags().String("printer-type", "", "Analyze/repair wall check: fdm | sla | full_color")
-	cmd.Flags().Float64("intended-print-height-mm", 0, "Planned print height in millimeters")
-	cmd.Flags().Float64("intended-print-longest-side-mm", 0, "Planned print longest side in millimeters")
-	cmd.Flags().String("layout", "", "Print split arrangement: assembled | on_plate")
-	cmd.Flags().Bool("connectors", false, "Print split: add mortise-and-tenon connectors")
-	cmd.Flags().String("connector-type", "", "Print split connector shape: cube | cylinder")
-	cmd.Flags().Float64("connector-size", 0, "Print split connector size relative to the cut")
-	cmd.Flags().Float64("connector-height", 0, "Print split connector height relative to the cut")
-
-	// Creative Lab fidget-pixel build
-	cmd.Flags().String("shape", "", "Fidget-pixel piece shape: square | hex")
-	cmd.Flags().Int("grid-size", 0, "Fidget-pixel grid cells per side: 16 | 32")
-	cmd.Flags().Int("piece-size-mm", 0, "Fidget-pixel piece edge in mm: 6 | 8 | 10")
-	cmd.Flags().Int("color-count", 0, "Fidget-pixel palette size 1–8")
-	cmd.Flags().Int("piece-height-mm", 0, "Fidget-pixel piece height in mm (10–80)")
-	cmd.Flags().String("output-format", "", "Fidget-pixel result format (3mf)")
+func addCreativeCreateFlags(cmd *cobra.Command, res api.Resource) {
+	cmd.Flags().String("task-name", "", "Creative Lab task name (distinct from download --name)")
+	image := strings.HasSuffix(res.Name, "-prototype") || res.Name == "cl-fidget-collapsible"
+	if image {
+		cmd.Flags().String("image-url", "", "Image URL, data URI, or local file path")
+		cmd.Flags().String("image-file", "", "Local image file (converted to data URI)")
+	}
+	if strings.HasSuffix(res.Name, "-build") {
+		cmd.Flags().String("input-task-id", "", "Succeeded prototype task id")
+	}
+	if res.Name == "cl-keycap-build" {
+		cmd.Flags().String("candidate-id", "", "candidate_ids entry from the keycap prototype")
+	}
+	switch res.Name {
+	case "cl-keychain-prototype", "cl-fridge-magnet-prototype", "cl-figure-prototype",
+		"cl-vinyl-figure-prototype", "cl-brick-figure-prototype", "cl-lamp-prototype", "cl-keycap-prototype":
+		cmd.Flags().Bool("remove-background", false, "Remove the background from the prototype image")
+	}
+	if res.Name == "cl-fidget-pixel-prototype" {
+		cmd.Flags().String("pixel-type", "", "What the photo shows: person | other")
+	}
+	if res.Name == "cl-fidget-pixel-build" {
+		cmd.Flags().String("shape", "", "Fidget-pixel piece shape: square | hex")
+		cmd.Flags().Int("grid-size", 0, "Fidget-pixel grid cells per side: 16 | 32")
+		cmd.Flags().Int("piece-size-mm", 0, "Fidget-pixel piece edge in mm: 6 | 8 | 10")
+		cmd.Flags().Int("color-count", 0, "Fidget-pixel palette size 1–8")
+		cmd.Flags().Int("piece-height-mm", 0, "Fidget-pixel piece height in mm (10–80)")
+		cmd.Flags().String("output-format", "", "Fidget-pixel result format (3mf)")
+	}
 }
 
 func mergeCreateFlags(cmd *cobra.Command, body map[string]any) error {
@@ -345,6 +392,11 @@ func mergeCreateFlags(cmd *cobra.Command, body map[string]any) error {
 	if cmd.Flags().Changed("output-format") {
 		if v, _ := cmd.Flags().GetString("output-format"); v != "" {
 			nestField(body, "output", "format", v)
+		}
+	}
+	if cmd.Flags().Changed("pixel-type") {
+		if v, _ := cmd.Flags().GetString("pixel-type"); v != "" {
+			body["type"] = v
 		}
 	}
 

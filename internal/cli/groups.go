@@ -52,6 +52,7 @@ Two-stage products:
 
 Chain build with --input-task-id from a succeeded prototype.
 Keycap build also needs --candidate-id from the prototype's candidate_ids.
+Fidget-pixel prototype needs --pixel-type person|other.
 Fidget-pixel build geometry is --shape, --grid-size, --piece-size-mm, --color-count, --piece-height-mm.`,
 	}
 	for _, product := range []string{"keychain", "fridge-magnet", "figure", "vinyl-figure", "brick-figure", "lamp", "keycap", "fidget-pixel"} {
