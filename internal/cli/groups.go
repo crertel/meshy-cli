@@ -118,6 +118,7 @@ func (app *App) usageCmd() *cobra.Command {
 	var pageNum, pageSize int
 	var sortBy, start, end, status string
 	var endpoints, sources []string
+	var all bool
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List usage records (GET /openapi/v2/usage/tasks)",
@@ -125,7 +126,7 @@ func (app *App) usageCmd() *cobra.Command {
 			if err := RequireAPIKey(app.Client.APIKey); err != nil {
 				return err
 			}
-			rows, err := app.Client.ListUsage(app.ctx(), api.UsageFilter{
+			filter := api.UsageFilter{
 				PageNum:   pageNum,
 				PageSize:  pageSize,
 				SortBy:    sortBy,
@@ -134,7 +135,14 @@ func (app *App) usageCmd() *cobra.Command {
 				Endpoints: strings.Join(endpoints, ","),
 				Status:    status,
 				Sources:   strings.Join(sources, ","),
-			})
+			}
+			var rows api.TaskPage
+			var err error
+			if all {
+				rows, err = app.Client.ListUsageAll(app.ctx(), filter)
+			} else {
+				rows, err = app.Client.ListUsage(app.ctx(), filter)
+			}
 			if err != nil {
 				return err
 			}
@@ -143,6 +151,7 @@ func (app *App) usageCmd() *cobra.Command {
 	}
 	list.Flags().IntVar(&pageNum, "page", 1, "Page number")
 	list.Flags().IntVar(&pageSize, "page-size", 50, "Page size (max 100)")
+	list.Flags().BoolVar(&all, "all", false, "Follow has_more and return every page from --page onward")
 	list.Flags().StringVar(&sortBy, "sort", "", "Sort key; created_at is sortable, leading - is descending")
 	list.Flags().StringVar(&start, "start", "", "Window start, RFC 3339 (default: 30 days before --end)")
 	list.Flags().StringVar(&end, "end", "", "Window end, RFC 3339 (default: now)")

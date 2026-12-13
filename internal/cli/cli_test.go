@@ -864,3 +864,64 @@ func TestAnimationLibraryAndUsageCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestListAllWalksPages(t *testing.T) {
+	var taskPages, usagePages []string
+	mux := http.NewServeMux()
+	page := func(id string, more bool) string {
+		return fmt.Sprintf(`{"data":[{"id":%q,"status":"SUCCEEDED"}],"has_more":%t}`, id, more)
+	}
+	mux.HandleFunc("GET /openapi/v2/tasks", func(w http.ResponseWriter, r *http.Request) {
+		taskPages = append(taskPages, r.URL.Query().Get("page_num"))
+		if r.URL.Query().Get("page_num") == "1" {
+			fmt.Fprint(w, page("a", true))
+			return
+		}
+		fmt.Fprint(w, page("b", false))
+	})
+	mux.HandleFunc("GET /openapi/v2/usage/tasks", func(w http.ResponseWriter, r *http.Request) {
+		usagePages = append(usagePages, r.URL.Query().Get("page_num"))
+		if r.URL.Query().Get("page_num") == "1" {
+			fmt.Fprint(w, page("u1", true))
+			return
+		}
+		fmt.Fprint(w, page("u2", false))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	dbPath := filepath.Join(t.TempDir(), "pages.db")
+	run := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		app := &cli.App{Print: &cli.Printer{JSON: true, Out: &out, Err: io.Discard}}
+		full := append([]string{"--api-key", "k", "--base-url", srv.URL, "--db", dbPath, "--json"}, args...)
+		if err := cli.ExecuteWithApp(app, full); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return out.String()
+	}
+	body := run("text-to-3d", "list", "--all")
+	if !strings.Contains(body, `"a"`) || !strings.Contains(body, `"b"`) || strings.Contains(body, `"has_more": true`) {
+		t.Fatalf("list --all: %s", body)
+	}
+	if len(taskPages) != 2 || taskPages[0] != "1" || taskPages[1] != "2" {
+		t.Fatalf("task pages: %v", taskPages)
+	}
+	usage := run("usage", "list", "--all")
+	if !strings.Contains(usage, `"u1"`) || !strings.Contains(usage, `"u2"`) {
+		t.Fatalf("usage --all: %s", usage)
+	}
+	if len(usagePages) != 2 || usagePages[0] != "1" || usagePages[1] != "2" {
+		t.Fatalf("usage pages: %v", usagePages)
+	}
+
+	taskPages = nil
+	var human bytes.Buffer
+	app := &cli.App{Print: &cli.Printer{Out: &human, Err: io.Discard}}
+	if err := cli.ExecuteWithApp(app, []string{"--api-key", "k", "--base-url", srv.URL, "--db", dbPath, "text-to-3d", "list"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(taskPages) != 1 || !strings.Contains(human.String(), "More tasks available") {
+		t.Fatalf("pages=%v out=%s", taskPages, human.String())
+	}
+}

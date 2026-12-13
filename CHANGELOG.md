@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `--all` on `list` and `usage list` follows `has_more` and returns every remaining page.
+- Create, wait, and stream wait retry HTTP 429 after the `Retry-After` delay.
+
 ## 0.5.0 — 2026-12-12
 
 ### Added

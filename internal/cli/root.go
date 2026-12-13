@@ -198,6 +198,11 @@ func (app *App) setup() error {
 	if len(app.Metadata) > 0 {
 		app.Client.Metadata = strings.Join(app.Metadata, ",")
 	}
+	if !app.Quiet && app.Print != nil && app.Print.Err != nil {
+		app.Client.OnRetry = func(delay time.Duration) {
+			fmt.Fprintf(app.Print.Err, "rate limited; retrying in %s\n", delay)
+		}
+	}
 	return nil
 }
 

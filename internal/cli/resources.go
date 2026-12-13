@@ -756,6 +756,7 @@ func (app *App) getCmd(res api.Resource) *cobra.Command {
 func (app *App) listCmd(res api.Resource) *cobra.Command {
 	var pageNum, pageSize int
 	var sortBy string
+	var all bool
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List " + res.Name + " tasks",
@@ -763,7 +764,13 @@ func (app *App) listCmd(res api.Resource) *cobra.Command {
 			if err := RequireAPIKey(app.Client.APIKey); err != nil {
 				return err
 			}
-			tasks, err := app.Client.ListResource(app.ctx(), res, pageNum, pageSize, sortBy)
+			var tasks api.TaskPage
+			var err error
+			if all {
+				tasks, err = app.Client.ListResourceAll(app.ctx(), res, pageNum, pageSize, sortBy)
+			} else {
+				tasks, err = app.Client.ListResource(app.ctx(), res, pageNum, pageSize, sortBy)
+			}
 			if err != nil {
 				return err
 			}
@@ -776,6 +783,7 @@ func (app *App) listCmd(res api.Resource) *cobra.Command {
 	cmd.Flags().IntVar(&pageNum, "page", 1, "Page number")
 	cmd.Flags().IntVar(&pageSize, "page-size", 10, "Page size")
 	cmd.Flags().StringVar(&sortBy, "sort", "", "Sort key; a leading - sorts descending (default -created_at)")
+	cmd.Flags().BoolVar(&all, "all", false, "Follow has_more and return every page from --page onward")
 	return cmd
 }
 

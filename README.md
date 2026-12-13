@@ -271,7 +271,7 @@ Notes:
 
 - All core task verbs use `/openapi/v2/tasks`; resource lists supply the correct task-type filter. JSON lists return `{ "data": [...], "has_more": true|false }`. Creative Lab lists remain arrays.
 - `tasks list` is the local session/tag history; `<resource> list` queries Meshy. `tasks check` reads old tracked v1 tasks through v2.
-- `list --sort` sends `sort_by` (default on the API is `-created_at`).
+- `list --sort` sends `sort_by` (default on the API is `-created_at`). `list --all` and `usage list --all` follow `has_more` from `--page` through the last page.
 - Asset discovery covers v2 `output`, Creative Lab results, images, motion clips, and PBR maps. Additional low-poly models have names such as `low_poly_glb`; `--format glb` downloads both GLBs, while `--format low_poly_glb` selects only the low-poly version. Multi-material textures retain distinct filenames.
 
 ## Image models / animation library

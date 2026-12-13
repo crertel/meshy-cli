@@ -25,6 +25,10 @@ type Client struct {
 	// Metadata is an X-Meshy-Metadata value (W3C baggage: k=v,k=v).
 	// Create sends it on every task except Creative Lab, which ignores the header.
 	Metadata string
+	// OnRetry runs before a 429 retry sleeps. Nil stays quiet.
+	OnRetry func(delay time.Duration)
+	// retryWait replaces the 429 sleep in tests.
+	retryWait func(context.Context, time.Duration) error
 }
 
 // NewClient returns a client with defaults applied.
@@ -226,17 +230,26 @@ func (c *Client) Create(ctx context.Context, path string, body any) (string, err
 	if c.Metadata != "" && !strings.Contains(path, "/creative-lab/") {
 		headers = map[string]string{"X-Meshy-Metadata": c.Metadata}
 	}
-	var res CreateResult
-	if err := c.doJSON(ctx, http.MethodPost, path, nil, body, &res, headers); err != nil {
-		return "", err
+	for {
+		var res CreateResult
+		err := c.doJSON(ctx, http.MethodPost, path, nil, body, &res, headers)
+		if delay, ok := retryAfterDelay(err); ok {
+			if err := c.sleepRetry(ctx, delay); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if res.ID != "" {
+			return res.ID, nil
+		}
+		if res.Result == "" {
+			return "", fmt.Errorf("create response missing task id")
+		}
+		return res.Result, nil
 	}
-	if res.ID != "" {
-		return res.ID, nil
-	}
-	if res.Result == "" {
-		return "", fmt.Errorf("create response missing task id")
-	}
-	return res.Result, nil
 }
 
 // Get retrieves a task by path (including id).
@@ -263,6 +276,35 @@ func retryAfter(headers http.Header) time.Duration {
 		}
 	}
 	return 0
+}
+
+// retryAfterDelay reports how long to wait before repeating an HTTP 429.
+func retryAfterDelay(err error) (time.Duration, bool) {
+	apiErr, ok := err.(*APIError)
+	if !ok || apiErr == nil || apiErr.StatusCode != http.StatusTooManyRequests {
+		return 0, false
+	}
+	if apiErr.RetryAfter > 0 {
+		return apiErr.RetryAfter, true
+	}
+	return time.Second, true
+}
+
+func (c *Client) sleepRetry(ctx context.Context, delay time.Duration) error {
+	if c.OnRetry != nil {
+		c.OnRetry(delay)
+	}
+	if c.retryWait != nil {
+		return c.retryWait(ctx, delay)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // TaskPage preserves the v2 pagination indicator.
@@ -358,6 +400,44 @@ func (c *Client) ListUsage(ctx context.Context, f UsageFilter) (TaskPage, error)
 	return c.listPage(ctx, "/openapi/v2/usage/tasks", q)
 }
 
+// ListResourceAll follows has_more from pageNum until the last page.
+func (c *Client) ListResourceAll(ctx context.Context, res Resource, pageNum, pageSize int, sortBy string) (TaskPage, error) {
+	return c.collectPages(ctx, pageNum, func(n int) (TaskPage, error) {
+		return c.ListResource(ctx, res, n, pageSize, sortBy)
+	})
+}
+
+// ListUsageAll follows has_more from the filter's page until the last page.
+func (c *Client) ListUsageAll(ctx context.Context, f UsageFilter) (TaskPage, error) {
+	return c.collectPages(ctx, f.PageNum, func(n int) (TaskPage, error) {
+		f.PageNum = n
+		return c.ListUsage(ctx, f)
+	})
+}
+
+func (c *Client) collectPages(ctx context.Context, start int, fetch func(page int) (TaskPage, error)) (TaskPage, error) {
+	if start < 1 {
+		start = 1
+	}
+	var combined TaskPage
+	for pageNum := start; ; pageNum++ {
+		if err := ctx.Err(); err != nil {
+			return TaskPage{}, err
+		}
+		page, err := fetch(pageNum)
+		if err != nil {
+			return TaskPage{}, err
+		}
+		if pageNum == start && !page.HasMore {
+			return page, nil
+		}
+		combined.Data = append(combined.Data, page.Data...)
+		if !page.HasMore || len(page.Data) == 0 {
+			return combined, nil
+		}
+	}
+}
+
 // AnimationLibraryQuery filters GET /openapi/v2/animations/library.
 type AnimationLibraryQuery struct {
 	Search      string
@@ -443,6 +523,12 @@ func (c *Client) Wait(ctx context.Context, path string, opts WaitOptions) (Task,
 	var last Task
 	for {
 		t, delay, err := c.getTask(ctx, path)
+		if wait, ok := retryAfterDelay(err); ok {
+			if err := c.sleepRetry(ctx, wait); err != nil {
+				return last, err
+			}
+			continue
+		}
 		if err != nil {
 			return last, err
 		}
@@ -479,12 +565,6 @@ func (c *Client) WaitStream(ctx context.Context, streamPath string, opts WaitOpt
 		return nil, fmt.Errorf("missing API key: set --api-key, MESHY_API_KEY, or `meshy config set api_key <key>`")
 	}
 	u := c.BaseURL + streamPath
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("Accept", "text/event-stream")
 
 	// Streaming needs a client without a short overall Timeout (or with long enough).
 	httpClient := c.HTTPClient
@@ -498,11 +578,33 @@ func (c *Client) WaitStream(ctx context.Context, streamPath string, opts WaitOpt
 		httpClient = &clone
 	}
 
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		// fall back to polling the non-stream path
-		base := strings.TrimSuffix(streamPath, "/stream")
-		return c.Wait(ctx, base, opts)
+	var resp *http.Response
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		req.Header.Set("Accept", "text/event-stream")
+		resp, err = httpClient.Do(req)
+		if err != nil {
+			// fall back to polling the non-stream path
+			base := strings.TrimSuffix(streamPath, "/stream")
+			return c.Wait(ctx, base, opts)
+		}
+		if resp.StatusCode != http.StatusTooManyRequests {
+			break
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		apiErr := decodeAPIError(resp.StatusCode, data, resp.Header)
+		delay, ok := retryAfterDelay(apiErr)
+		if !ok {
+			return nil, apiErr
+		}
+		if err := c.sleepRetry(ctx, delay); err != nil {
+			return nil, err
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
