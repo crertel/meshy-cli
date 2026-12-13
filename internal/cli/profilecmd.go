@@ -202,6 +202,7 @@ type profileFlagSet struct {
 	description      string
 	aiModel          string
 	textureModel     string
+	topology         string
 	targetPoly       int
 	downloadFormats  string
 	shouldRemesh     bool
@@ -215,6 +216,7 @@ func addProfileFieldFlags(cmd *cobra.Command, f *profileFlagSet) {
 	cmd.Flags().StringVar(&f.description, "description", "", "Profile description")
 	cmd.Flags().StringVar(&f.textureModel, "texture-model", "", "Default texture_model")
 	cmd.Flags().StringVar(&f.aiModel, "ai-model", "", "Default ai_model")
+	cmd.Flags().StringVar(&f.topology, "topology", "", "Default topology (triangle | quad)")
 	cmd.Flags().IntVar(&f.targetPoly, "target-polycount", 0, "Default target_polycount")
 	cmd.Flags().StringVar(&f.downloadFormats, "download-formats", "", "Comma-separated formats (glb,fbx,…)")
 	cmd.Flags().BoolVar(&f.shouldRemesh, "should-remesh", false, "Default should_remesh (set with flag to enable)")
@@ -233,6 +235,9 @@ func applyProfileFlagSet(p *Profile, f profileFlagSet, cmd *cobra.Command) {
 	}
 	if cmd.Flags().Changed("ai-model") {
 		p.AIModel = f.aiModel
+	}
+	if cmd.Flags().Changed("topology") {
+		p.Topology = f.topology
 	}
 	if cmd.Flags().Changed("target-polycount") {
 		p.TargetPolycount = f.targetPoly

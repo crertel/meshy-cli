@@ -125,6 +125,13 @@ func prepareRequest(res api.Resource, body map[string]any, profile *Profile, for
 					continue
 				}
 			}
+			// Multi-Image to 3D accepts ai_model, but not Smart Topology ids.
+			if key == "ai_model" && res.Name == "multi-image-to-3d" {
+				model, _ := value.(string)
+				if smartTopologyModel(model) {
+					continue
+				}
+			}
 			if legacyText && (key == "texture_model" || (mode == "preview" && (key == "enable_pbr" || key == "should_texture"))) {
 				continue
 			}
@@ -167,4 +174,14 @@ func prepareRequest(res api.Resource, body map[string]any, profile *Profile, for
 		}
 	}
 	return nil
+}
+
+// smartTopologyModel reports geometry models Multi-Image to 3D rejects.
+func smartTopologyModel(model string) bool {
+	switch model {
+	case "meshy-t2", "meshy-t2.5", "meshy-t3-preview", "meshy-smart-topology-latest":
+		return true
+	default:
+		return false
+	}
 }

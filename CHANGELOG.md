@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 — 2026-12-12
+
+### Added
+
+- Built-in `super-lowpoly` profile: Meshy T2 at 4,000 triangles, PBR, glb.
+- Built-in `smart-topology` profile: Meshy T2.5 at 15,000 triangles, PBR, glb.
+- Built-in `quad` profile: Meshy T3 Preview with quad topology at 7,500 quads, PBR, glb.
+- `--topology` on `profile create` and `profile update`.
+
+### Changed
+
+- Point the `game-lowpoly` description at a Meshy 7.5 remesh of about 30,000 triangles. Its model and polycount are unchanged.
+- Print the file list when the CI formatting check fails.
+
 ## 0.4.0 — 2026-12-12
 
 ### Changed

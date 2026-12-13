@@ -141,7 +141,10 @@ Global flag (applies to create / download / ez):
 
 | Built-in | Intent |
 |----------|--------|
-| `game-lowpoly` | Remesh, ~30k polys, glb |
+| `game-lowpoly` | Remesh to ~30k triangles on meshy-7.5, glb |
+| `super-lowpoly` | Meshy T2 at 4k triangles, PBR, glb |
+| `smart-topology` | Meshy T2.5 at 15k triangles, PBR, glb |
+| `quad` | Meshy T3 Preview quad mesh at 7.5k quads, PBR, glb |
 | `game-hero` | Medium poly, PBR, glb |
 | `cinema` | Higher poly, glb+fbx + loose PBR maps |
 | `print` | stl+glb bias |
@@ -218,7 +221,7 @@ meshy creative-lab fidget-collapsible create --image-file ./photo.png --sync --d
 meshy --metadata user=alex@example.com --metadata team=fab image-to-3d create --image-file ./a.png
 ```
 
-`latest` on 3D generation resolves to `meshy-7.5` as of December 8, 2026. Built-in profiles pin `meshy-7.5`; set `--ai-model` to choose another model, including `meshy-t2.5` or the quad-generating `meshy-t3-preview`. Geometry and texture models are separate: use `--texture-model meshy-7`, `meshy-n1`, or `meshy-6-lite` where supported. The CLI supplies `meshy-7` when a textured request has no texture model. `meshy-7` geometry retires December 31, 2026; its texture model remains available. `meshy-5`, `meshy-t1`, and `model_type: lowpoly` are retired.
+`latest` on 3D generation resolves to `meshy-7.5` as of December 8, 2026. `game-lowpoly`, `game-hero`, `cinema`, `print`, and `fast` pin `meshy-7.5`. `super-lowpoly` pins `meshy-t2` at 4,000 triangles. `smart-topology` pins `meshy-t2.5` at 15,000 triangles. `quad` pins `meshy-t3-preview` with quad topology at 7,500 quads. Multi-Image to 3D accepts only standard geometry models, so on that endpoint the CLI leaves those profile models off and still applies texture, PBR, polycount, and topology when the endpoint accepts them. Geometry and texture models are separate: use `--texture-model meshy-7`, `meshy-n1`, or `meshy-6-lite` where supported. The CLI supplies `meshy-7` when a textured request has no texture model. `meshy-7` geometry retires December 31, 2026; its texture model remains available. `meshy-5`, `meshy-t1`, and `model_type: lowpoly` are retired.
 
 `--name` is the download filename prefix. Creative Lab accepts a task name with `--task-name`. API v2 create bodies do not.
 
@@ -311,7 +314,7 @@ Relief also supports carving depth/mode, base thickness/removal, bend angle/axis
 - `text-to-3d create` and `ez textured-3d` create geometry and texture in one task. EZ manifests use `task_id`; hooks should use `MESHY_TASK_ID` or `{{task_id}}` instead of preview/refine IDs.
 - Deprecated `create-preview` and `create-refine` commands remain available until Meshy retires that workflow on March 15, 2027. They read results through the v2 task routes.
 - Retexture's old `--text-style-prompt`, `--image-style-url`, `--ai-model`, and `--enable-original-uv` options translate to v2 fields. Prefer `--texture-prompt`, `--texture-image-url`, `--texture-model`, and `--uv-mode`.
-- Image-to-3D's legacy `--model-type smart-topology` selects Meshy T2.5 if no model is given. Prefer `--ai-model` directly.
+- Image-to-3D's legacy `--model-type smart-topology` selects Meshy T2.5 if no model is given. Prefer `--profile smart-topology` or `--ai-model meshy-t2.5`.
 - Image generation defaults to a transparent background. Use `--background opaque` to retain a scene; the old `--remove-background=false` also translates to this.
 - Remesh no longer converts formats or resizes models as side effects. Use `convert` or `resize`.
 - Image-to-3D, Multi-Image-to-3D, and Retexture default to GLB only. Profiles and create-time `--format` requests populate `target_formats`; explicit `--target-formats` wins.

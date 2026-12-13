@@ -156,7 +156,7 @@ Provide a public URL, data URI, or local file:
 func addEZCommonFlags(cmd *cobra.Command, c *ezCommon) {
 	cmd.Flags().StringVar(&c.name, "name", "", "Output name / slug (default: from prompt)")
 	cmd.Flags().StringVarP(&c.outDir, "output", "o", "", "Output directory (default: ./out/<name>; created if missing)")
-	cmd.Flags().StringVar(&c.profile, "profile", "", "Profile defaults (game-lowpoly, game-hero, cinema, print, fast)")
+	cmd.Flags().StringVar(&c.profile, "profile", "", "Profile defaults ("+builtinProfileList()+")")
 	cmd.Flags().StringSliceVar(&c.formats, "format", nil, "Download format(s), comma or repeatable (default: profile or glb)")
 	cmd.Flags().BoolVar(&c.textures, "textures", false, "Also download loose PBR texture maps")
 	cmd.Flags().BoolVar(&c.quiet, "quiet", false, "Errors only on stderr")

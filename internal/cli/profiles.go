@@ -19,6 +19,7 @@ type Profile struct {
 	// Generation defaults (merged into create bodies when unset)
 	TextureModel    string `json:"texture_model,omitempty"`
 	AIModel         string `json:"ai_model,omitempty"`
+	Topology        string `json:"topology,omitempty"`
 	ShouldRemesh    *bool  `json:"should_remesh,omitempty"`
 	TargetPolycount int    `json:"target_polycount,omitempty"`
 	ShouldTexture   *bool  `json:"should_texture,omitempty"`
@@ -33,9 +34,27 @@ type Profile struct {
 // BuiltinProfiles are the shipped opt-in defaults.
 var BuiltinProfiles = []Profile{
 	{
-		Name: "game-lowpoly", Description: "Realtime / engine: remesh to ~30k, glb. For Smart Topology use --ai-model meshy-t2.5",
+		Name: "game-lowpoly", Description: "Realtime / engine: remesh to ~30k triangles on meshy-7.5, glb",
 		Builtin: true, Source: "builtin",
 		AIModel: "meshy-7.5", TextureModel: "meshy-7", ShouldRemesh: boolPtr(true), TargetPolycount: 30000,
+		EnablePBR: boolPtr(true), DownloadFormats: []string{"glb"},
+	},
+	{
+		Name: "super-lowpoly", Description: "Props and UGC: meshy-t2 at 4k triangles, PBR, glb",
+		Builtin: true, Source: "builtin",
+		AIModel: "meshy-t2", TextureModel: "meshy-7", TargetPolycount: 4000,
+		EnablePBR: boolPtr(true), DownloadFormats: []string{"glb"},
+	},
+	{
+		Name: "smart-topology", Description: "Smart Topology: meshy-t2.5 at 15k triangles, PBR, glb",
+		Builtin: true, Source: "builtin",
+		AIModel: "meshy-t2.5", TextureModel: "meshy-7", TargetPolycount: 15000,
+		EnablePBR: boolPtr(true), DownloadFormats: []string{"glb"},
+	},
+	{
+		Name: "quad", Description: "Quad mesh: meshy-t3-preview at 7.5k quads, PBR, glb",
+		Builtin: true, Source: "builtin",
+		AIModel: "meshy-t3-preview", Topology: "quad", TextureModel: "meshy-7", TargetPolycount: 7500,
 		EnablePBR: boolPtr(true), DownloadFormats: []string{"glb"},
 	},
 	{
@@ -198,6 +217,9 @@ func MergeProfile(base, patch Profile) Profile {
 	if patch.AIModel != "" {
 		out.AIModel = patch.AIModel
 	}
+	if patch.Topology != "" {
+		out.Topology = patch.Topology
+	}
 	if patch.ShouldRemesh != nil {
 		out.ShouldRemesh = patch.ShouldRemesh
 	}
@@ -246,6 +268,7 @@ func ApplyProfileToBody(body map[string]any, p Profile) {
 		}
 	}
 	setIfMissing("ai_model", p.AIModel)
+	setIfMissing("topology", p.Topology)
 	setIfMissing("texture_model", p.TextureModel)
 	if p.ShouldRemesh != nil {
 		setIfMissing("should_remesh", *p.ShouldRemesh)
@@ -272,10 +295,14 @@ func ProfileNames() []string {
 	return n
 }
 
+func builtinProfileList() string {
+	return strings.Join(ProfileNames(), ", ")
+}
+
 func formatProfileHelp() string {
 	var b strings.Builder
 	for _, p := range BuiltinProfiles {
-		fmt.Fprintf(&b, "  %-14s  %s\n", p.Name, p.Description)
+		fmt.Fprintf(&b, "  %-16s  %s\n", p.Name, p.Description)
 	}
 	fmt.Fprintf(&b, "\nUser profiles: meshy profile list | create | update | delete | show\n")
 	return b.String()

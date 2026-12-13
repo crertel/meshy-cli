@@ -78,7 +78,7 @@ Workflows (sane defaults):
   ez textured-3d | image-to-3d | multi-image-to-3d | image-to-image
   ez retexture | remesh | print-analyze | print-repair
 
-Profiles (global --profile): game-lowpoly, game-hero, cinema, print, fast
+Profiles (global --profile): ` + builtinProfileList() + `
 
 Config precedence: flag > env > profile > SQLite (~/.config/meshy/meshy.db).
 
@@ -104,7 +104,7 @@ Examples:
 	root.PersistentFlags().StringVar(&app.FlagAPIKey, "api-key", "", "Meshy API key (or MESHY_API_KEY / config)")
 	root.PersistentFlags().StringVar(&app.FlagBaseURL, "base-url", "", "API base URL (or MESHY_BASE_URL / config)")
 	root.PersistentFlags().StringVar(&app.FlagDB, "db", "", "SQLite DB path (or MESHY_DB)")
-	root.PersistentFlags().StringVar(&app.FlagProfile, "profile", "", "Built-in profile defaults (game-lowpoly, game-hero, cinema, print, fast)")
+	root.PersistentFlags().StringVar(&app.FlagProfile, "profile", "", "Built-in profile defaults ("+builtinProfileList()+")")
 	root.PersistentFlags().BoolVar(&app.JSON, "json", false, "Emit structured JSON on stdout")
 	root.PersistentFlags().BoolVar(&app.Quiet, "quiet", false, "Suppress progress logs on stderr")
 	root.PersistentFlags().BoolVar(&app.PreferStream, "stream", false, "Prefer SSE stream wait over polling (where supported)")
@@ -206,7 +206,7 @@ func (app *App) ctx() context.Context {
 }
 
 // Version is the meshy CLI release.
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 func (app *App) versionCmd() *cobra.Command {
 	return &cobra.Command{

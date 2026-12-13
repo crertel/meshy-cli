@@ -97,11 +97,42 @@ func TestProfileCRUD(t *testing.T) {
 		t.Fatalf("restored builtin: %+v", p)
 	}
 
+	// topology round-trips through a user profile cloned from quad
+	if err := cli.ExecuteWithApp(&cli.App{Store: st, Print: &cli.Printer{Out: io.Discard, Err: io.Discard}}, []string{
+		"--db", dbPath, "profile", "create", "styled",
+		"--from", "quad", "--topology", "triangle",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, ok, err = cli.ResolveProfile(st, "styled")
+	if err != nil || !ok || p.Topology != "triangle" || p.AIModel != "meshy-t3-preview" || p.TargetPolycount != 7500 {
+		t.Fatalf("topology clone: %+v ok=%v err=%v", p, ok, err)
+	}
+
 	// cannot delete pure builtin
 	err = cli.ExecuteWithApp(&cli.App{Store: st, Print: &cli.Printer{Out: io.Discard, Err: io.Discard}}, []string{
 		"--db", dbPath, "profile", "delete", "cinema",
 	})
 	if err == nil || !strings.Contains(err.Error(), "built-in") {
 		t.Fatalf("expected builtin delete error, got %v", err)
+	}
+}
+
+func TestBuiltinMeshProfiles(t *testing.T) {
+	low, ok := cli.ProfileByName("game-lowpoly")
+	if !ok || low.AIModel != "meshy-7.5" || low.TargetPolycount != 30000 || low.ShouldRemesh == nil || !*low.ShouldRemesh || low.Topology != "" {
+		t.Fatalf("game-lowpoly: %+v ok=%v", low, ok)
+	}
+	lowpoly, ok := cli.ProfileByName("super-lowpoly")
+	if !ok || lowpoly.AIModel != "meshy-t2" || lowpoly.TargetPolycount != 4000 || lowpoly.ShouldRemesh != nil || lowpoly.Topology != "" || lowpoly.TextureModel != "meshy-7" || lowpoly.EnablePBR == nil || !*lowpoly.EnablePBR {
+		t.Fatalf("super-lowpoly: %+v ok=%v", lowpoly, ok)
+	}
+	smart, ok := cli.ProfileByName("smart-topology")
+	if !ok || smart.AIModel != "meshy-t2.5" || smart.TargetPolycount != 15000 || smart.ShouldRemesh != nil || smart.Topology != "" || smart.TextureModel != "meshy-7" || smart.EnablePBR == nil || !*smart.EnablePBR {
+		t.Fatalf("smart-topology: %+v ok=%v", smart, ok)
+	}
+	quad, ok := cli.ProfileByName("quad")
+	if !ok || quad.AIModel != "meshy-t3-preview" || quad.Topology != "quad" || quad.TargetPolycount != 7500 || quad.ShouldRemesh != nil || quad.TextureModel != "meshy-7" || quad.EnablePBR == nil || !*quad.EnablePBR {
+		t.Fatalf("quad: %+v ok=%v", quad, ok)
 	}
 }
